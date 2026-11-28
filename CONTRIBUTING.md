@@ -241,10 +241,23 @@ locally, for `git rebase --autosquash`, and fail in CI, so none reaches `main`.
 
 ## Releases
 
-Releases are cut by hand, so each one batches several changes. The release workflow comes with
-[#12](https://github.com/sisaio/sisa-lock-rs/issues/12): it opens a release PR with the version
-bump and the changelog section, and merging it tags the commit, drafts the GitHub release, waits
-for CI and the maintainer's approval, and publishes the crates to crates.io.
+Releases are cut by hand, so each one batches several changes. The maintainer runs the release
+workflow from the Actions tab, optionally with a `version` such as `0.1.0`, and it opens a release
+PR with the version bump and the changelog section. Running it again brings the PR up to date with
+`main`. Merging the PR tags the commit as `v<version>`, drafts the GitHub release from the
+changelog, waits for CI to pass on that commit and for the maintainer to approve the `release`
+environment, and publishes `sisa-lock-core`, `sisa-lock-redis` and `sisa-lock` to crates.io in
+that order. It then checks that crates.io serves the same `.crate` files the tag packages to,
+attaches them to the release with a signed provenance attestation, and publishes the release. A
+run that stopped halfway is finished by re-running its failed jobs: what is already published is
+skipped.
+
+release-plz writes no changelog entry for `docs`, `ci`, `chore` and the other types the changelog
+leaves out. When a release PR holds only such commits, write the `## [<version>]` section in
+`CHANGELOG.md` by hand before merging it: without that heading the workflow tags nothing and
+still ends green.
+
+What the workflow needs on GitHub is in [.github/scripts](.github/scripts/README.md#releases).
 
 ## License
 

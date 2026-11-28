@@ -69,6 +69,38 @@ replaced, and rulesets made by hand under other names are left alone.
   rulesets, so a creation rule would stop the release workflow from tagging. A published
   release's tag is also locked by release immutability.
 
+## Releases
+
+`release.yml` needs three things no script can set up:
+
+- **The release app**, so release PRs run CI. Create a GitHub App in the `sisaio` organization
+  with Contents and Pull requests set to read and write, and no webhook. Install it on this
+  repository, then add its ID as the `RELEASE_APP_ID` secret and a private key as
+  `RELEASE_APP_PRIVATE_KEY`. Without them, release PRs fall back to the built-in token and get no
+  CI. The app plays no part in publishing to crates.io.
+- **The `release` environment**, under Settings → Environments, with the maintainer as required
+  reviewer and deployments limited to `main`. The publish job waits there until approved. Create
+  it before a release runs: a workflow that names a missing environment makes GitHub create it
+  with no reviewers, and the publish then goes out unapproved.
+- **A way to publish to crates.io.** While the `CARGO_REGISTRY_TOKEN` secret is set, the publish
+  job uses it. To switch to trusted publishing:
+  1. On crates.io, open each published crate's Settings → Trusted Publishing → Add, and enter
+     owner `sisaio`, repository `sisa-lock-rs`, workflow `release.yml` and environment
+     `release`.
+  2. Delete every `CARGO_REGISTRY_TOKEN` secret the workflow can see: in the organization, the
+     repository and the environment. While one is left, the job keeps using it.
+  3. Revoke those tokens on crates.io, under Account Settings → API Tokens.
+
+  The next release then publishes with a short-lived token from `crates-io-auth-action`. A crate
+  that isn't on crates.io yet needs one publish with a token before it can have a trusted
+  publisher.
+
+crates.io limits how fast an account publishes: 5 crates it has never seen, then one more every
+10 minutes; and 30 new versions of crates it has, then one more a minute. The publish job waits
+out a `429 Too Many Requests` for up to an hour in all, and skips what is already published when
+it is re-run, so a release with many new crates only takes longer. The first release has three new crates, under the limit, and needs the token: a crate that isn't on crates.io yet can't have a trusted publisher. crates.io raises an account's
+limit on request, at help@crates.io.
+
 ## Security
 
 The scripts hold no secrets. `repo-settings.sh` runs in its workflow with the built-in token,
