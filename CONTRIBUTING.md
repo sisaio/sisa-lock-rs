@@ -38,22 +38,29 @@ There is no project board. An issue's labels, milestone and assignee say where i
 
 ## Build and check
 
-The workspace and CI come with [#2](https://github.com/sisaio/sisa-lock-rs/issues/2). Once they
-land, run what CI runs before a PR. `--locked` makes a command fail instead of quietly rewriting
+The minimum supported Rust is the workspace's `rust-version`, 1.89. Before a PR, run what CI
+runs. `--locked` makes a command fail instead of quietly rewriting
 `Cargo.lock`, as in CI; a dependency change updates the lock file on purpose and commits it.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-(set -e; for f in "" redis postgres; do cargo check -p sisa-lock --features "$f" --locked; done)
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+cargo +1.89 check --workspace --all-targets --all-features --locked
 cargo nextest run --workspace --all-features --locked
 cargo test --doc --workspace --all-features --locked
 cargo deny check
 cargo semver-checks --workspace --all-features --baseline-rev origin/main   # unless labeled `breaking`
 lychee --offline --include-fragments --hidden --exclude-path '(^|/)(\.git|target)/' './**/*.md'
 ```
+
+A weekly workflow also checks the workspace with every direct dependency at its lowest allowed
+version: `cargo +nightly update -Z direct-minimal-versions`, then `cargo check --workspace
+--all-targets --all-features`. Restore `Cargo.lock` afterwards.
+
+CodeQL scans the workflows on every PR and the Rust code on `main` after the merge and every
+week; its findings are under the repository's Security tab.
 
 ## Tests
 
@@ -174,7 +181,8 @@ isn't out yet. The maintainer closes a milestone once its release is published.
 
 The labels and milestones are kept in [.github/labels.yml](.github/labels.yml) and
 [.github/milestones.yml](.github/milestones.yml), and a workflow syncs GitHub with them after
-each merge, as [.github/scripts](.github/scripts/README.md) explains. Change them there in a PR:
+each merge. The rulesets on `main` and the `v*` tags are in
+[.github/scripts](.github/scripts/README.md), which an admin runs. Change them there in a PR:
 a sync overwrites what it manages, so a change made only on GitHub doesn't last.
 
 ## Branches

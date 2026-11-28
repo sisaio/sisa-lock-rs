@@ -1,0 +1,31 @@
+# Weekly version updates for Cargo and the SHA-pinned actions.
+# Patch and minor updates are grouped per ecosystem, and major updates stay separate.
+# Dependabot doesn't update the server images in ci.yml; move a pinned one to a new release by
+# hand.
+# Commit titles start with `build(deps)`, and PRs carry only the `type:deps` label, not
+# Dependabot's per-ecosystem ones.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(deps)
+    labels: ["type:deps"]
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(deps)
+    labels: ["type:deps"]
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]

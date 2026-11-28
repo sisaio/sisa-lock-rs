@@ -1,0 +1,57 @@
+# The library crates.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+authors = ["Sang Au <auvansang@outlook.com>"]
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/sisaio/sisa-lock-rs"
+readme = "README.md"
+
+# Lints every package takes, through its `[lints] workspace = true`, for all its targets: library,
+# tests, benches and examples. The same block is in every sisaio crate repository.
+#
+# No unsafe code, and every public item has docs and a `Debug` implementation.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+# A name means one thing in its scope: a new binding may reuse one only for the same value
+# converted, such as `let name = name.into()`. Names are whole words, so no name is a single
+# letter. Library code returns errors: no `unwrap` outside tests (clippy.toml allows it there), and
+# no `dbg!` or `todo!` left behind.
+[workspace.lints.clippy]
+shadow_unrelated = "warn"
+min_ident_chars = "warn"
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.dependencies]
+# The library crates, at the coordinated version.
+sisa-lock-core = { path = "crates/core", version = "0.0.0" }
+
+# Development and test builds keep line tables for backtraces but no full debug information, and
+# dependencies carry none, which shortens builds and links. This follows the Cargo book's
+# "Optimizing Build Performance" guide. `cargo test` uses this profile too.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# A debugger session needs full debug information: `cargo build --profile debugging`.
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+# Release builds keep Cargo's defaults, which applications also get. A library's profiles never
+# reach an application's build. Profilers need line tables: `cargo build --profile profiling`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
