@@ -28,3 +28,14 @@ An owner token, a connection URL or a password reaching a log, an error message,
 lock it doesn't hold. Two holders of one lock at once, where the docs promise exclusion, is a bug
 to report the same way. A Redis lock lost in a failover is a documented limit, not a
 vulnerability: Redis locks are for efficiency only.
+
+## Verifying a release
+
+Each GitHub release carries the crates' `.crate` files as crates.io serves them, checked against a
+packaging of the tagged source, and a Sigstore bundle with their SLSA build provenance, made by
+the release workflow. Check a downloaded crate with the GitHub CLI:
+
+```sh
+gh attestation verify sisa-lock-<version>.crate --repo sisaio/sisa-lock-rs \
+    --signer-workflow sisaio/sisa-lock-rs/.github/workflows/release.yml
+```
