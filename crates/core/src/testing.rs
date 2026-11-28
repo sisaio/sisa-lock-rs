@@ -56,6 +56,14 @@ impl MemoryBackend {
             .is_some_and(|(_, ends)| *ends > Instant::now())
     }
 
+    /// The owner token of `name`'s holder, for tests that check it never shows.
+    pub(crate) fn owner_of(&self, name: &str) -> Option<String> {
+        self.state()
+            .leases
+            .get(name)
+            .map(|(owner, _)| owner.as_str().to_owned())
+    }
+
     /// Takes `name` from its holder, as an operator deleting the key would.
     pub(crate) fn steal(&self, name: &str) {
         self.state().leases.remove(name);
@@ -64,6 +72,8 @@ impl MemoryBackend {
 
 // Leases in a map, each step under one lock, like one script on a server.
 impl LockBackend for MemoryBackend {
+    const PROVIDER: &'static str = "memory";
+
     async fn acquire(
         &self,
         name: &LockName,

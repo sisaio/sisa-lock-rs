@@ -60,6 +60,9 @@ impl fmt::Debug for Owner {
 /// A server that holds leases. Each call is one atomic step on the server, and renew and release
 /// act only while `owner` still holds the lease.
 pub trait LockBackend: Send + Sync + 'static {
+    /// The `provider` attribute of the metrics, such as `redis`.
+    const PROVIDER: &'static str;
+
     /// Takes `name` for `owner` for `ttl` if nobody holds it, and returns the lock's next fence:
     /// higher than every fence any earlier acquire of `name` returned. `None` when another owner
     /// holds it.
