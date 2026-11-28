@@ -1,0 +1,11 @@
+# The repository's milestones. .github/workflows/repo-settings.yml syncs GitHub with this file on
+# each push to main that changes it, so edit here, not on GitHub. The readable version is ROADMAP.md.
+#
+# A milestone is a release: it stays open until that release is published. Each is
+# { title, description } and, optionally, `due_on` (YYYY-MM-DD, the target date) and
+# `state: closed` once its release is out. A milestone that exists keeps its number and its issues;
+# one taken out of this file is left as it is on GitHub.
+
+- { title: "0.1.0", description: "First release on crates.io: locks on a Redis-family server, with leases, renewal and fencing tokens." }
+- { title: "0.2.0", description: "Built on the Redis-family locks: leader election, loading a cold cache key once, and a readiness check." }
+- { title: "0.3.0", description: "Locks on PostgreSQL: the lease table, advisory-lock helpers and the cleanup of expired leases." }
