@@ -87,6 +87,8 @@ impl<C> fmt::Debug for RedisBackend<C> {
 
 // Each call is one script, which the server runs as one step.
 impl<C: RedisConnection> LockBackend for RedisBackend<C> {
+    const PROVIDER: &'static str = "redis";
+
     async fn acquire(
         &self,
         name: &LockName,

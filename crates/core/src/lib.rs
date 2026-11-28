@@ -34,6 +34,7 @@
 
 mod error;
 mod guard;
+pub mod metrics;
 mod name;
 mod provider;
 mod settings;

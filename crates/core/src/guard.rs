@@ -7,10 +7,12 @@ use tokio::{
     time::{Instant, sleep_until, timeout_at},
 };
 use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
+use tracing::Instrument;
 
 use crate::{
     backend::{LockBackend, Owner},
     error::LockError,
+    metrics::{LostReason, Metrics, Operation},
     name::LockName,
 };
 
@@ -20,7 +22,9 @@ type ReleaseRequest = oneshot::Sender<Result<(), LockError>>;
 /// One held lease, as the renewal task keeps it.
 pub(crate) struct Lease<B> {
     pub(crate) backend: Arc<B>,
+    pub(crate) metrics: Arc<Metrics>,
     pub(crate) name: LockName,
+    pub(crate) fence: u64,
     pub(crate) owner: Owner,
     pub(crate) ttl: Duration,
     /// How often to renew; `None` lets the lease run out.
@@ -52,8 +56,13 @@ impl<B: LockBackend> Lease<B> {
             }
 
             if Instant::now() >= lost_at {
-                tracing::warn!(lock = %self.name, "lock lost: its lease ran out before a renewal");
-                return self.lose(lost, stop).await;
+                let reason = if self.renew_every.is_some() {
+                    LostReason::Timeout
+                } else {
+                    LostReason::Expired
+                };
+                tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: its lease ran out before a renewal");
+                return self.lose(lost, stop, reason).await;
             }
 
             let Some(every) = self.renew_every else {
@@ -63,7 +72,11 @@ impl<B: LockBackend> Lease<B> {
 
             match timeout_at(
                 lost_at,
-                self.backend.renew(&self.name, &self.owner, self.ttl),
+                self.backend
+                    .renew(&self.name, &self.owner, self.ttl)
+                    .instrument(
+                        tracing::debug_span!("lock renew", lock = %self.name, fence = self.fence),
+                    ),
             )
             .await
             {
@@ -72,17 +85,18 @@ impl<B: LockBackend> Lease<B> {
                     next_renewal = Some(sent + every);
                 }
                 Ok(Ok(false)) => {
-                    tracing::warn!(lock = %self.name, "lock lost: the backend refused a renewal");
-                    return self.lose(lost, stop).await;
+                    tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: the backend refused a renewal");
+                    return self.lose(lost, stop, LostReason::Refused).await;
                 }
                 // Tried again soon, until the margin: the lease still holds on the server.
                 Ok(Err(error)) => {
-                    tracing::warn!(lock = %self.name, error = %error, "a lock renewal failed");
+                    self.metrics.error(Operation::Renew);
+                    tracing::warn!(lock = %self.name, fence = self.fence, error = %error, "a lock renewal failed");
                     next_renewal = Some(Instant::now() + every / 3);
                 }
                 Err(_elapsed) => {
-                    tracing::warn!(lock = %self.name, "lock lost: the backend didn't renew it in time");
-                    return self.lose(lost, stop).await;
+                    tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: the backend didn't renew it in time");
+                    return self.lose(lost, stop, LostReason::Timeout).await;
                 }
             }
         }
@@ -90,7 +104,13 @@ impl<B: LockBackend> Lease<B> {
 
     /// Reports the lease lost, then answers `release` with [`LockError::Lost`]. Nothing is sent
     /// to the backend: another holder may have the lock by now.
-    async fn lose(self, lost: CancellationToken, stop: oneshot::Receiver<ReleaseRequest>) {
+    async fn lose(
+        self,
+        lost: CancellationToken,
+        stop: oneshot::Receiver<ReleaseRequest>,
+        reason: LostReason,
+    ) {
+        self.metrics.lost(reason);
         lost.cancel();
 
         if let Ok(reply) = stop.await {
@@ -101,10 +121,23 @@ impl<B: LockBackend> Lease<B> {
     /// Releases the lease. `reply` is where `release` waits for the outcome; without it the guard
     /// was dropped, so a failure is only logged.
     async fn release(self, reply: Option<ReleaseRequest>) {
-        let outcome = match self.backend.release(&self.name, &self.owner).await {
+        let released = self
+            .backend
+            .release(&self.name, &self.owner)
+            .instrument(tracing::debug_span!("lock release", lock = %self.name, fence = self.fence))
+            .await;
+        let outcome = match released {
             Ok(true) => Ok(()),
-            Ok(false) => Err(self.lost_error()),
-            Err(error) => Err(error),
+            // The lease ran out on the server before the task noticed: lost, though no renewal
+            // said so.
+            Ok(false) => {
+                self.metrics.lost(LostReason::Refused);
+                Err(self.lost_error())
+            }
+            Err(error) => {
+                self.metrics.error(Operation::Release);
+                Err(error)
+            }
         };
 
         match reply {
@@ -113,7 +146,7 @@ impl<B: LockBackend> Lease<B> {
             }
             None => {
                 if let Err(error) = outcome {
-                    tracing::warn!(lock = %self.name, error = %error, "a dropped lock's release failed; its lease runs out instead");
+                    tracing::warn!(lock = %self.name, fence = self.fence, error = %error, "a dropped lock's release failed; its lease runs out instead");
                 }
             }
         }
@@ -160,8 +193,9 @@ pub struct LockGuard {
 
 impl LockGuard {
     /// Starts the renewal task for `lease` and returns its guard.
-    pub(crate) fn hold<B: LockBackend>(lease: Lease<B>, fence: u64) -> Self {
+    pub(crate) fn hold<B: LockBackend>(lease: Lease<B>) -> Self {
         let name = lease.name.clone();
+        let fence = lease.fence;
         let lost = CancellationToken::new();
         let (stop, stopped) = oneshot::channel();
 

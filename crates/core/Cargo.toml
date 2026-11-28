@@ -25,9 +25,14 @@ serde = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 
-# Warnings when a lease is lost or a release fails.
+# Spans for each call to the backend, and warnings when a lease is lost or a release fails.
 tracing = { workspace = true }
+
+# The metrics, through the OpenTelemetry API; the application installs the SDK.
+opentelemetry = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tracing-subscriber = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

@@ -3,11 +3,13 @@
 use std::{fmt, pin::Pin, sync::Arc, time::Duration};
 
 use tokio::time::{Instant, sleep};
+use tracing::{Instrument, field};
 
 use crate::{
     backend::{LockBackend, Owner, random_below},
     error::LockError,
     guard::{Lease, LockGuard},
+    metrics::{Metrics, Operation, WaitOutcome},
     name::{LockName, check_namespace},
     sealed::Sealed,
     settings::{LockOptions, LockSettings},
@@ -40,16 +42,19 @@ pub trait LockProvider: Sealed + fmt::Debug + Send + Sync + 'static {
     ) -> LockFuture<'call, LockGuard>;
 }
 
-/// A provider on a [`LockBackend`]: it names locks in its namespace, waits and retries, and gives
-/// each guard the task that renews its lease. The backend crates wrap it in their own provider.
+/// A provider on a [`LockBackend`]: it names locks in its namespace, waits and retries, gives
+/// each guard the task that renews its lease, and records the metrics and spans. The backend
+/// crates wrap it in their own provider.
 pub struct Locks<B> {
     backend: Arc<B>,
     namespace: Arc<str>,
     settings: LockSettings,
+    metrics: Arc<Metrics>,
 }
 
 impl<B: LockBackend> Locks<B> {
-    /// Locks named `{namespace}:{name}` on `backend`, with the default settings.
+    /// Locks named `{namespace}:{name}` on `backend`, with the default settings. The metrics go
+    /// to the global meter provider installed now.
     pub fn new(namespace: &str, backend: B) -> Result<Self, LockError> {
         check_namespace(namespace)?;
 
@@ -57,15 +62,23 @@ impl<B: LockBackend> Locks<B> {
             backend: Arc::new(backend),
             namespace: namespace.into(),
             settings: LockSettings::default(),
+            metrics: Arc::new(Metrics::global(B::PROVIDER, namespace)),
         })
+    }
+
+    /// The same locks, recording on `meter` instead of the global meter provider's.
+    #[cfg(test)]
+    pub(crate) fn with_meter(mut self, meter: &opentelemetry::metrics::Meter) -> Self {
+        self.metrics = Arc::new(Metrics::new(meter, B::PROVIDER, &self.namespace));
+        self
     }
 
     /// The same locks with `settings`, which set the defaults of [`options`](Self::options) and
     /// how often `acquire` retries. Their `provider` and `namespace` aren't read here.
     pub fn with_settings(mut self, settings: LockSettings) -> Result<Self, LockError> {
         settings.check()?;
-
         self.settings = settings;
+
         Ok(self)
     }
 
@@ -89,7 +102,8 @@ impl<B: LockBackend> Locks<B> {
         &self.backend
     }
 
-    /// One try, with the name and options already checked.
+    /// One try, with the name and options already checked, in a `lock try` span that records
+    /// the fence it got.
     async fn try_once(
         &self,
         name: &LockName,
@@ -98,12 +112,28 @@ impl<B: LockBackend> Locks<B> {
     ) -> Result<Option<LockGuard>, LockError> {
         let owner = Owner::new();
         let acquired_at = Instant::now();
-        let Some(fence) = self.backend.acquire(name, &owner, options.ttl).await? else {
-            return Ok(None);
+        let span = tracing::debug_span!("lock try", lock = %name, fence = field::Empty);
+        let acquired = self
+            .backend
+            .acquire(name, &owner, options.ttl)
+            .instrument(span.clone())
+            .await;
+        let fence = match acquired {
+            Ok(Some(fence)) => fence,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                self.metrics.error(Operation::Acquire);
+                return Err(error);
+            }
         };
+        span.record("fence", fence);
+        self.metrics.acquired();
+
         let lease = Lease {
             backend: Arc::clone(&self.backend),
+            metrics: Arc::clone(&self.metrics),
             name: name.clone(),
+            fence,
             owner,
             ttl: options.ttl,
             renew_every,
@@ -111,7 +141,7 @@ impl<B: LockBackend> Locks<B> {
             acquired_at,
         };
 
-        Ok(Some(LockGuard::hold(lease, fence)))
+        Ok(Some(LockGuard::hold(lease)))
     }
 
     async fn try_acquire_checked(
@@ -122,9 +152,15 @@ impl<B: LockBackend> Locks<B> {
         let renew_every = options.renewal()?;
         let name = LockName::new(&self.namespace, name)?;
 
-        self.try_once(&name, options, renew_every).await
+        let guard = self.try_once(&name, options, renew_every).await?;
+        if guard.is_none() {
+            self.metrics.not_acquired();
+        }
+
+        Ok(guard)
     }
 
+    /// Waits for the lock in a `lock acquire` span, and records how long.
     async fn acquire_checked(
         &self,
         name: &str,
@@ -132,12 +168,43 @@ impl<B: LockBackend> Locks<B> {
     ) -> Result<LockGuard, LockError> {
         let renew_every = options.renewal()?;
         let name = LockName::new(&self.namespace, name)?;
+        let span = tracing::debug_span!("lock acquire", lock = %name, fence = field::Empty);
         let started = Instant::now();
+
+        let outcome = self
+            .wait_for(&name, options, renew_every, started)
+            .instrument(span.clone())
+            .await;
+
+        let waited = started.elapsed();
+        match &outcome {
+            Ok(guard) => {
+                span.record("fence", guard.fence());
+                self.metrics.waited(waited, WaitOutcome::Acquired);
+            }
+            Err(LockError::NotAcquired { .. }) => {
+                self.metrics.not_acquired();
+                self.metrics.waited(waited, WaitOutcome::NotAcquired);
+            }
+            Err(_) => self.metrics.waited(waited, WaitOutcome::Error),
+        }
+
+        outcome
+    }
+
+    /// Tries until one try takes the lock or the wait from `started` runs out.
+    async fn wait_for(
+        &self,
+        name: &LockName,
+        options: &LockOptions,
+        renew_every: Option<Duration>,
+        started: Instant,
+    ) -> Result<LockGuard, LockError> {
         let deadline = started + options.wait;
         let poll = self.settings.poll();
 
         loop {
-            if let Some(guard) = self.try_once(&name, options, renew_every).await? {
+            if let Some(guard) = self.try_once(name, options, renew_every).await? {
                 return Ok(guard);
             }
 

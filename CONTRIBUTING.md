@@ -121,7 +121,10 @@ A change to any of these is breaking: it takes `!` in the commit and the `breaki
 - Every public Rust item that isn't `#[doc(hidden)]`.
 - The settings' field names, which config files use, and what each default is.
 - The metric names and attributes, and the span names and fields, in `docs/observability.md`:
-  dashboards and alerts match on them.
+  dashboards and alerts match on them. Today those are `sisa.lock.acquired`,
+  `sisa.lock.not_acquired`, `sisa.lock.wait.duration`, `sisa.lock.lost` and `sisa.lock.errors`,
+  with `provider`, `namespace`, `outcome`, `reason` and `operation`, and the spans `lock try`,
+  `lock acquire`, `lock renew` and `lock release`, with `lock` and `fence`.
 - The data formats in `docs/formats.md`: the Redis keys and values, the PostgreSQL table, and the
   hash from a lock name to an advisory-lock id, which other languages use to take the same lock.
 
