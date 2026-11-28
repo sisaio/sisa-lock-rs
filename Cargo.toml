@@ -36,6 +36,11 @@ todo = "warn"
 # The library crates, at the coordinated version.
 sisa-lock-core = { path = "crates/core", version = "0.0.0" }
 
+# Redis client library, without the default features (streams, geospatial, ACL helpers...) that
+# no crate here uses. `script` for the lock's Lua scripts. The same version as sisa-caching-redis,
+# whose connections the Redis backend takes.
+redis = { version = "1.7.1", default-features = false, features = ["connection-manager", "tokio-comp", "cluster-async", "sentinel", "script"] }
+
 # Async building blocks: the renewal task and its timers, and the token a guard cancels when its
 # lease is lost.
 tokio = { version = "1.53.3", features = ["rt", "macros", "time", "sync"] }
@@ -44,6 +49,12 @@ tracing = { version = "0.1.44" }
 
 # Error types: the mechanical `Display` and `Error` implementations.
 thiserror = { version = "2.0.21" }
+
+# Tests: the shared helpers, a Redis server per test in Docker, and certificates for the TLS test
+# server, made when a test starts.
+sisa-lock-testing = { path = "crates/testing" }
+testcontainers = { version = "0.28.0", default-features = false }
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 
 # Serialization: settings.
 serde = { version = "1.0.228", features = ["derive"] }
