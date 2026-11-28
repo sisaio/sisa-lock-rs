@@ -1,0 +1,32 @@
+[package]
+name = "sisa-lock-testing"
+description = "Test helpers shared by the Sisa Lock crates: Redis-family servers in containers, and faults to inject"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# `RedisTls::client`, which needs redis-rs's rustls to show a client certificate.
+rustls = ["redis/tokio-rustls-comp"]
+
+[dependencies]
+# A Redis server per test, in Docker.
+testcontainers = { workspace = true }
+# No TLS library and no rustls crypto provider here: the TLS tests get them from the backend's
+# `tls-rustls` or `tls-native-tls`, as an application does.
+redis = { workspace = true }
+# `net` and `io-util` for the proxy that cuts one client off.
+tokio = { workspace = true, features = ["net", "io-util"] }
+
+# A CA, server and client certificate for the TLS server.
+rcgen = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
