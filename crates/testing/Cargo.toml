@@ -17,6 +17,9 @@ workspace = true
 rustls = ["redis/tokio-rustls-comp"]
 
 [dependencies]
+# The contract the checks in `contract` hold providers to.
+sisa-lock-core = { workspace = true }
+
 # A Redis server per test, in Docker.
 testcontainers = { workspace = true }
 # No TLS library and no rustls crypto provider here: the TLS tests get them from the backend's

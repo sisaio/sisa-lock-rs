@@ -3,4 +3,5 @@
 
 #![expect(clippy::unwrap_used, reason = "tests unwrap: a failure should panic")]
 
+mod contract;
 mod locks;

@@ -11,7 +11,7 @@ use sisa_lock_redis::RedisLocks;
 use sisa_lock_testing::Redis;
 
 /// Locks in a namespace no other test uses, so tests can share a server under `REDIS_URL`.
-async fn locks(redis: &Redis) -> RedisLocks {
+pub(crate) async fn locks(redis: &Redis) -> RedisLocks {
     let namespace = format!("test-{}", Owner::new().as_str());
 
     RedisLocks::connect(&namespace, redis.url()).await.unwrap()
@@ -171,26 +171,6 @@ async fn a_lock_whose_key_is_deleted_is_reported_lost() {
 }
 
 #[tokio::test]
-async fn a_dropped_guard_frees_the_lock() {
-    let redis = Redis::start().await;
-    let locks = locks(&redis).await;
-
-    drop(
-        locks
-            .try_acquire("job", &lease(30_000))
-            .await
-            .unwrap()
-            .unwrap(),
-    );
-
-    sisa_lock_testing::eventually("the dropped lock is free", async || {
-        let guard = locks.try_acquire("job", &lease(30_000)).await.unwrap();
-        guard.is_some()
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_lock_is_stored_as_the_documented_keys() {
     let redis = Redis::start().await;
     let locks = locks(&redis).await;
@@ -246,23 +226,4 @@ async fn acquire_waits_for_the_holder_to_let_go() {
     releaser.await.unwrap();
     assert!(next.fence() > 1);
     next.release().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_frozen_server_reports_the_lock_lost_before_the_lease_ends() {
-    let redis = Redis::start().await;
-    let locks = locks(&redis).await;
-    let started = tokio::time::Instant::now();
-    let guard = locks
-        .try_acquire("job", &lease(1_500))
-        .await
-        .unwrap()
-        .unwrap();
-
-    redis.pause().await;
-    lost(&guard).await;
-    let lost_after = started.elapsed();
-    redis.unpause().await;
-
-    assert!(lost_after < Duration::from_millis(1_500), "{lost_after:?}");
 }
