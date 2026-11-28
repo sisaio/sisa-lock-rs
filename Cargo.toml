@@ -36,6 +36,19 @@ todo = "warn"
 # The library crates, at the coordinated version.
 sisa-lock-core = { path = "crates/core", version = "0.0.0" }
 
+# Async building blocks: the renewal task and its timers, and the token a guard cancels when its
+# lease is lost.
+tokio = { version = "1.53.3", features = ["rt", "macros", "time", "sync"] }
+tokio-util = { version = "0.7.20" }
+tracing = { version = "0.1.44" }
+
+# Error types: the mechanical `Display` and `Error` implementations.
+thiserror = { version = "2.0.21" }
+
+# Serialization: settings.
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.154" }
+
 # Development and test builds keep line tables for backtraces but no full debug information, and
 # dependencies carry none, which shortens builds and links. This follows the Cargo book's
 # "Optimizing Build Performance" guide. `cargo test` uses this profile too.
