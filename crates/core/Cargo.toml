@@ -1,0 +1,17 @@
+[package]
+name = "sisa-lock-core"
+description = "Lock names, options, guards and the provider contract of Sisa Lock"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["lock", "distributed-lock", "lease", "fencing", "async"]
+categories = ["concurrency", "asynchronous"]
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -1,0 +1,88 @@
+# Deletes finished workflow runs, with their logs and artifacts, once they are older than
+# `DAYS`. Two kinds of run stay: every Release run, which records each publish, and each current
+# workflow's newest run, so the CI badge and every workflow page keep a last result in a quiet
+# spell. Two weeks keeps the last two runs of each weekly workflow to compare.
+#
+# A PR whose CI ran before the cutoff still merges: the push to main finds no passing PR run and
+# runs CI in full. A Release re-run after the cutoff fails in `wait for ci`: its commit's ci run
+# is gone.
+name: Clean Up Runs
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Delete runs older than this many days
+        default: "14"
+
+permissions:
+  contents: read
+
+jobs:
+  clean-up:
+    name: clean-up
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read # to keep the runs of open PRs
+    env:
+      DAYS: ${{ inputs.days || '14' }}
+    steps:
+      # The workflow files, to tell current workflows from removed ones.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # bash with pipefail: a failed API call stops the step before it deletes anything, where a
+      # failed newest-run lookup would otherwise leave nothing kept.
+      - name: Delete old runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A zero or negative count would move the cutoff to today or later.
+          if ! [[ "$DAYS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "days must be a positive whole number: $DAYS" >&2
+            exit 1
+          fi
+          cutoff=$(date -u -d "$DAYS days ago" +%F)
+          repo="repos/$GITHUB_REPOSITORY/actions"
+
+          # Each current workflow's newest finished run. A removed workflow keeps none, so it
+          # drops off the Actions list once its runs pass the cutoff.
+          gh api --paginate "$repo/workflows?per_page=100" --jq '.workflows[] | [.id, .path] | @tsv' |
+            while IFS=$'\t' read -r id path; do
+              if [ -f "$path" ]; then
+                gh api "$repo/workflows/$id/runs?status=completed&per_page=1" --jq '.workflow_runs[].id' < /dev/null
+              fi
+            done > "$RUNNER_TEMP/keep"
+
+          # An open PR's required checks are these runs: deleting them would block its merge, so
+          # every run on an open PR's head commit stays, however old.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq '.[].head.sha' > "$RUNNER_TEMP/open"
+
+          # Runs in progress can't be deleted, so only finished ones are listed. The list is TSV,
+          # so a newline in a run's title stays in its field. GitHub returns at most 1,000 runs
+          # per query; the next day's run takes the rest.
+          gh api --paginate "$repo/runs?status=completed&per_page=100&created=%3C$cutoff" \
+            --jq '.workflow_runs[] | select(.path != ".github/workflows/release.yml")
+              | [.id, .head_sha, .created_at, .name, .display_title] | @tsv' |
+            awk -F'\t' -v keep="$RUNNER_TEMP/keep" -v open="$RUNNER_TEMP/open" \
+              'BEGIN { while ((getline id < keep) > 0) kept[id]; while ((getline sha < open) > 0) heads[sha] }
+               !($1 in kept) && !($2 in heads)' \
+            > "$RUNNER_TEMP/runs"
+
+          # One a second, under GitHub's secondary rate limit of 80 writes a minute.
+          count=0
+          while IFS=$'\t' read -r id _ created name title; do
+            echo "$created $name: $title"
+            gh api --method DELETE "$repo/runs/$id" --silent < /dev/null
+            count=$((count + 1))
+            sleep 1
+          done < "$RUNNER_TEMP/runs"
+          echo "Deleted $count runs created before $cutoff." | tee -a "$GITHUB_STEP_SUMMARY"
