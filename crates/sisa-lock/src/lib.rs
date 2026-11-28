@@ -1,0 +1,159 @@
+#![doc = include_str!("../README.md")]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+pub use sisa_lock_core::{
+    AcquireSettings, LockError, LockFuture, LockGuard, LockName, LockOptions, LockProvider,
+    LockSettings, MAX_DURATION, MAX_NAME_LEN, ProviderKind, WaitForCancellationFuture, metrics,
+};
+#[cfg(feature = "redis")]
+pub use sisa_lock_redis::{RedisLocks, redis, sisa_caching_redis};
+
+/// The provider `settings.provider` names, in `settings.namespace`, with the rest of `settings`,
+/// on the server at `url`. Fails when either isn't set, or when the backend's feature is off.
+///
+/// For Redis, `url` is one server's, as `RedisLocks::connect` takes it. For Cluster or Sentinel,
+/// build a `RedisLocks` on the connection and call its `with_settings`.
+pub async fn connect(
+    settings: &LockSettings,
+    url: &str,
+) -> Result<Box<dyn LockProvider>, LockError> {
+    settings.check()?;
+    let Some(namespace) = settings.namespace.as_deref() else {
+        return Err(LockError::InvalidSettings {
+            field: "namespace",
+            reason: "is not set; set it to the service's name".to_owned(),
+        });
+    };
+
+    match settings.provider {
+        None => Err(LockError::InvalidSettings {
+            field: "provider",
+            reason: "is not set; set it to `redis`".to_owned(),
+        }),
+        Some(ProviderKind::Redis) => connect_redis(namespace, settings, url).await,
+        Some(_) => Err(LockError::InvalidSettings {
+            field: "provider",
+            reason: "names a backend this release of sisa-lock doesn't have".to_owned(),
+        }),
+    }
+}
+
+#[cfg(feature = "redis")]
+async fn connect_redis(
+    namespace: &str,
+    settings: &LockSettings,
+    url: &str,
+) -> Result<Box<dyn LockProvider>, LockError> {
+    let locks = RedisLocks::connect(namespace, url)
+        .await?
+        .with_settings(settings.clone())?;
+
+    Ok(Box::new(locks))
+}
+
+#[cfg(not(feature = "redis"))]
+async fn connect_redis(
+    _namespace: &str,
+    _settings: &LockSettings,
+    _url: &str,
+) -> Result<Box<dyn LockProvider>, LockError> {
+    Err(LockError::InvalidSettings {
+        field: "provider",
+        reason: "is `redis`, but the `redis` feature of sisa-lock is off".to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(json: &str) -> LockSettings {
+        serde_json::from_str(json).unwrap()
+    }
+
+    async fn error(settings: &LockSettings) -> LockError {
+        connect(settings, "redis://127.0.0.1:1")
+            .await
+            .err()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn settings_without_a_provider_are_refused() {
+        let error = error(&settings(r#"{ "namespace": "billing" }"#)).await;
+
+        assert!(
+            matches!(
+                error,
+                LockError::InvalidSettings {
+                    field: "provider",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_without_a_namespace_are_refused() {
+        let error = error(&settings(r#"{ "provider": "redis" }"#)).await;
+
+        assert!(
+            matches!(
+                error,
+                LockError::InvalidSettings {
+                    field: "namespace",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(feature = "redis"))]
+    #[tokio::test]
+    async fn a_backend_whose_feature_is_off_names_the_feature() {
+        let error = error(&settings(
+            r#"{ "provider": "redis", "namespace": "billing" }"#,
+        ))
+        .await;
+
+        assert!(
+            error
+                .to_string()
+                .contains("the `redis` feature of sisa-lock is off"),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "redis")]
+    #[tokio::test]
+    async fn redis_settings_reach_a_server_or_fail_as_the_backend() {
+        // Nothing listens on port 1, so the connection fails: the provider was the Redis one.
+        let error = error(&settings(
+            r#"{ "provider": "redis", "namespace": "billing" }"#,
+        ))
+        .await;
+
+        assert!(matches!(error, LockError::Backend(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn settings_that_cant_work_are_refused_before_connecting() {
+        let error = error(&settings(
+            r#"{ "provider": "redis", "namespace": "billing", "default_ttl_ms": 0 }"#,
+        ))
+        .await;
+
+        assert!(
+            matches!(
+                error,
+                LockError::InvalidSettings {
+                    field: "default_ttl_ms",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+}
