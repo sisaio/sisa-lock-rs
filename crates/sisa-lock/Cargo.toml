@@ -1,0 +1,39 @@
+[package]
+name = "sisa-lock"
+description = "Distributed locks for Rust services on a Redis-family server, with leases, renewal and fencing tokens"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["lock", "distributed-lock", "redis", "valkey", "fencing"]
+categories = ["concurrency", "database", "asynchronous"]
+
+[lints]
+workspace = true
+
+[features]
+# No default: a service names the backend it uses.
+default = []
+# Locks on a Redis-family server: Redis, Valkey, Dragonfly or Garnet.
+redis = ["dep:sisa-lock-redis"]
+# `rediss://` URLs, through rustls.
+tls-rustls = ["redis", "sisa-lock-redis/tls-rustls"]
+# `rediss://` URLs, through the system's TLS library (OpenSSL, Schannel or Security.framework).
+tls-native-tls = ["redis", "sisa-lock-redis/tls-native-tls"]
+
+[dependencies]
+# One crate per part; this one re-exports them and builds the provider the settings name.
+sisa-lock-core = { workspace = true }
+sisa-lock-redis = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+# Marks each item a feature turns on, through `doc_cfg` in the crate root.
+rustdoc-args = ["--cfg", "docsrs"]

@@ -159,6 +159,19 @@ jobs:
       - name: Run Clippy with native-tls
         run: cargo clippy -p sisa-lock-redis --all-targets --features tls-native-tls --locked -- -D warnings
 
+      # Alone, so the workspace's other members don't turn its features on.
+      - name: Build the facade with each feature
+        run: |
+          for features in "" redis tls-rustls tls-native-tls; do
+            cargo check -p sisa-lock --features "$features" --locked
+          done
+
+      # Two semver-incompatible versions of `opentelemetry` are two crates with two sets of global
+      # providers, and a crate on the one the application didn't initialize records into nothing.
+      # `cargo tree -i` fails when the name matches more than one version.
+      - name: Check the build holds one opentelemetry version
+        run: cargo tree -i opentelemetry --all-features --edges normal --locked > /dev/null
+
       # docs.rs builds every published crate with every feature; a broken link fails here instead.
       - name: Build the docs
         run: cargo doc --workspace --no-deps --all-features --locked

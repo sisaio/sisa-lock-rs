@@ -2173,6 +2173,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sisa-lock"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "sisa-lock-core",
+ "sisa-lock-redis",
+ "tokio",
+]
+
+[[package]]
 name = "sisa-lock-core"
 version = "0.0.0"
 dependencies = [
