@@ -239,13 +239,16 @@ jobs:
           fi
           cargo semver-checks "${packages[@]}" --all-features --baseline-rev "$BASE"
 
-  # The whole workspace with every feature, on every PR and push.
+  # The whole workspace with every feature, on every PR and push, against Redis 8. The Redis tests
+  # start their servers in Docker.
   test:
     name: test
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
+    env:
+      REDIS_IMAGE: redis:8-alpine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -263,9 +266,12 @@ jobs:
         with:
           tool: nextest
 
-      # A workspace with no tests yet still passes.
+      # Pulled once here, so no test waits on the download.
+      - name: Pull the server image
+        run: docker pull "$REDIS_IMAGE"
+
       - name: Run the tests
-        run: cargo nextest run --profile ci --workspace --all-features --locked --no-tests=pass
+        run: cargo nextest run --profile ci --workspace --all-features --locked
 
       # nextest doesn't run the examples in doc comments.
       - name: Run the doc tests
@@ -291,6 +297,8 @@ jobs:
     if: github.event_name == 'push' && needs.changes.outputs.coverage == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
+    env:
+      REDIS_IMAGE: redis:8-alpine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -307,6 +315,9 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-llvm-cov
+
+      - name: Pull the server image
+        run: docker pull "$REDIS_IMAGE"
 
       - name: Measure coverage
         run: cargo llvm-cov --workspace --all-features --locked --ignore-filename-regex 'crates/testing/' --lcov --output-path lcov.info

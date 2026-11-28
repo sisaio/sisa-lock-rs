@@ -35,6 +35,11 @@ todo = "warn"
 [workspace.dependencies]
 # The library crates, at the coordinated version.
 sisa-lock-core = { path = "crates/core", version = "0.0.0" }
+sisa-lock-redis = { path = "crates/redis", version = "0.0.0" }
+
+# The connections of the Redis-family cache, so a service shares one client between its cache and
+# its locks.
+sisa-caching-redis = { version = "0.4.0" }
 
 # Redis client library, without the default features (streams, geospatial, ACL helpers...) that
 # no crate here uses. `script` for the lock's Lua scripts. The same version as sisa-caching-redis,
