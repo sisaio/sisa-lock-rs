@@ -1,0 +1,154 @@
+//! The three Lua scripts a lock runs on the server, and the keys they use.
+
+use std::{fmt, time::Duration};
+
+use redis::Script;
+use sisa_caching_redis::RedisConnection;
+use sisa_lock_core::{
+    LockError, LockName,
+    backend::{LockBackend, Owner},
+};
+
+/// Sets the lock key to the owner with a TTL if it isn't set, and only then increments the fence
+/// key, in one step on the server. Returns the new fence, or nil when another owner holds it.
+const ACQUIRE: &str = r"
+if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
+  return redis.call('INCR', KEYS[2])
+end
+return false
+";
+
+/// Extends the lock key's TTL only while it still holds the owner. Returns 1, or 0 when it
+/// doesn't.
+const RENEW: &str = r"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+";
+
+/// Deletes the lock key only while it still holds the owner. Returns 1, or 0 when it doesn't.
+const RELEASE: &str = r"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+";
+
+/// The key that holds the lock's owner while it is held: `sisa-lock:{<name>}`.
+pub(crate) fn lock_key(name: &str) -> String {
+    format!("sisa-lock:{{{name}}}")
+}
+
+/// The key that holds the lock's last fence, which never expires: `sisa-lock:{<name>}:fence`.
+/// The hash tag puts it in the lock key's slot, so one script can touch both on a cluster.
+pub(crate) fn fence_key(name: &str) -> String {
+    format!("sisa-lock:{{{name}}}:fence")
+}
+
+/// A TTL in whole milliseconds, at least 1, as `PX` and `PEXPIRE` take it.
+fn millis(ttl: Duration) -> u64 {
+    u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1)
+}
+
+/// The scripts on one connection. Each call runs on a clone of the connection, which shares the
+/// one underneath.
+pub struct RedisBackend<C> {
+    connection: C,
+    acquire: Script,
+    renew: Script,
+    release: Script,
+}
+
+impl<C: RedisConnection> RedisBackend<C> {
+    pub(crate) fn new(connection: C) -> Self {
+        Self {
+            connection,
+            acquire: Script::new(ACQUIRE),
+            renew: Script::new(RENEW),
+            release: Script::new(RELEASE),
+        }
+    }
+
+    /// A connection of this backend's, for tests and the backend crate's own calls.
+    pub fn connection(&self) -> C {
+        self.connection.clone()
+    }
+}
+
+// The connection isn't shown: it may hold a password.
+impl<C> fmt::Debug for RedisBackend<C> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RedisBackend")
+            .finish_non_exhaustive()
+    }
+}
+
+// Each call is one script, which the server runs as one step.
+impl<C: RedisConnection> LockBackend for RedisBackend<C> {
+    async fn acquire(
+        &self,
+        name: &LockName,
+        owner: &Owner,
+        ttl: Duration,
+    ) -> Result<Option<u64>, LockError> {
+        let mut connection = self.connection();
+        let fence: Option<u64> = self
+            .acquire
+            .key(lock_key(name))
+            .key(fence_key(name))
+            .arg(owner.as_str())
+            .arg(millis(ttl))
+            .invoke_async(&mut connection)
+            .await
+            .map_err(LockError::backend)?;
+
+        Ok(fence)
+    }
+
+    async fn renew(
+        &self,
+        name: &LockName,
+        owner: &Owner,
+        ttl: Duration,
+    ) -> Result<bool, LockError> {
+        let mut connection = self.connection();
+
+        self.renew
+            .key(lock_key(name))
+            .arg(owner.as_str())
+            .arg(millis(ttl))
+            .invoke_async(&mut connection)
+            .await
+            .map_err(LockError::backend)
+    }
+
+    async fn release(&self, name: &LockName, owner: &Owner) -> Result<bool, LockError> {
+        let mut connection = self.connection();
+
+        self.release
+            .key(lock_key(name))
+            .arg(owner.as_str())
+            .invoke_async(&mut connection)
+            .await
+            .map_err(LockError::backend)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_keys_share_the_names_hash_tag() {
+        assert_eq!(lock_key("app:job"), "sisa-lock:{app:job}");
+        assert_eq!(fence_key("app:job"), "sisa-lock:{app:job}:fence");
+    }
+
+    #[test]
+    fn a_ttl_under_a_millisecond_is_one() {
+        assert_eq!(millis(Duration::from_micros(10)), 1);
+        assert_eq!(millis(Duration::from_secs(30)), 30_000);
+    }
+}
