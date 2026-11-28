@@ -1,0 +1,80 @@
+# Crate: sisa-lock-core
+
+Status: **Accepted** · Published: yes · Label: `area:core` · Commit scope: `core`
+
+## Purpose
+
+Everything about a lock that doesn't depend on where it lives: names, options and settings, the
+`LockProvider` contract, the guard and the task that renews its lease, waiting, loss detection,
+metrics and spans. A backend crate implements three owner-checked calls on its server and wraps
+`Locks` in its provider. This crate talks to no server.
+
+## Public contract
+
+| Item | For |
+| --- | --- |
+| `LockProvider` | `try_acquire(name, &options)` and `acquire(name, &options)`, object-safe and sealed; code takes `&dyn LockProvider` |
+| `LockGuard` | A held lock: `name()`, `fence()`, `lost()`, `is_lost()`, `release()`; dropping it releases in the background |
+| `LockOptions` | One acquire: `ttl`, `wait`, `renew`, `renew_every`; `lease(ttl)`, `with_wait`, `without_renewal` |
+| `LockSettings`, `AcquireSettings`, `ProviderKind` | The `[lock]` config section, with serde and `deny_unknown_fields` |
+| `LockName`, `MAX_NAME_LEN` | A checked `{namespace}:{name}` |
+| `LockError` | Every error a provider returns |
+| `Locks<B>` | The provider on a `LockBackend`, which the backend crates wrap |
+| `metrics` | The docs of the metrics; the instruments are internal |
+
+Hidden, for the backend crates only: `backend::{LockBackend, Owner}` and `sealed::Sealed`.
+
+```rust
+pub trait LockBackend: Send + Sync + 'static {
+    const PROVIDER: &'static str;
+    fn acquire(&self, name: &LockName, owner: &Owner, ttl: Duration) -> impl Future<Output = Result<Option<u64>, LockError>> + Send;
+    fn renew(&self, name: &LockName, owner: &Owner, ttl: Duration) -> impl Future<Output = Result<bool, LockError>> + Send;
+    fn release(&self, name: &LockName, owner: &Owner) -> impl Future<Output = Result<bool, LockError>> + Send;
+}
+```
+
+## Behaviour
+
+**Settings.** `default_ttl_ms` 30 000, `renew_every_ms` none (a third of the TTL),
+`acquire.wait_ms` 0 (try once), `acquire.poll_ms` 200. `check` refuses a zero TTL or poll, any
+duration over a day (`MAX_DURATION`), and a renewal period that doesn't leave the margin.
+
+**Acquire.** `try_acquire` makes a new `Owner` and calls the backend once. `acquire` tries, then
+sleeps between half and one and a half polls, at random, until it gets the lock or its wait runs
+out, with one last try at the deadline; then `NotAcquired`.
+
+**Renewal.** Each guard has a task. Every period (a third of the TTL by default) it renews; each
+renewal's deadline is the lease's end minus the margin, a tenth of the TTL, counted from when the
+last successful call was sent. On `Ok(true)` the lease is extended; on `Ok(false)` it is lost; on
+an error it retries every third of the period; past the deadline it is lost. A lease without
+renewal is reported lost at its margin.
+
+**Loss.** The task cancels the guard's token, so `lost()` completes, logs a warning and counts
+`sisa.lock.lost` with its reason. It sends nothing more to the backend: another holder may have
+the lock by then. `release` then returns `Lost`.
+
+**Release.** `release` asks the task to release and waits for the backend's answer. Dropping the
+guard does the same without waiting, and logs a failure. Lease timers run on Tokio's clock.
+
+**Telemetry.** The metrics and spans are in [Observability](../observability.md).
+
+## Guarantees and limits
+
+See [Architecture](../architecture.md#guarantees-and-limits). Fences are only as monotonic as the
+backend's state; this crate checks nothing about them.
+
+## Errors
+
+| Variant | When |
+| --- | --- |
+| `InvalidName` | A name or namespace that is empty, too long, or holds whitespace, a control character, `{` or `}` |
+| `InvalidSettings` | A setting or option that can't work, naming the field |
+| `NotAcquired` | `acquire` waited its whole wait |
+| `Lost` | `release` of a lease that was lost first |
+| `Backend` | The backend failed or couldn't be reached |
+
+No variant holds an owner token.
+
+## Formats
+
+[Lock names](../formats.md#lock-names).
