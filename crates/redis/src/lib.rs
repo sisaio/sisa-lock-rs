@@ -38,6 +38,11 @@
 //! For Cluster, Sentinel, TLS or a connection the service already has, build one with the
 //! connections of [`sisa_caching_redis`] and pass it to [`RedisLocks::new`]: a service then shares
 //! one Redis client between its cache and its locks.
+//!
+//! `rediss://` URLs need one of two features: `tls-rustls`, for rustls with the system's root
+//! certificates, or `tls-native-tls`, for the system's TLS library. Which servers and setups are
+//! tested, and what a lock sees through a failover, is in
+//! [the compatibility notes](https://github.com/sisaio/sisa-lock-rs/blob/main/docs/compatibility.md).
 
 mod backend;
 
@@ -66,7 +71,7 @@ pub struct RedisLocks<C = ConnectionManager> {
 impl RedisLocks<ConnectionManager> {
     /// Locks on the server at `url`, over a connection that reconnects by itself, with
     /// sisa-caching-redis's [`connection_config`]: while the server is down, a call fails at once
-    /// instead of retrying. `rediss://` URLs need a TLS feature of sisa-caching-redis.
+    /// instead of retrying. `rediss://` URLs need the `tls-rustls` or `tls-native-tls` feature.
     pub async fn connect(namespace: &str, url: &str) -> Result<Self, LockError> {
         let client = Client::open(url).map_err(LockError::backend)?;
         let connection = ConnectionManager::new_with_config(client, connection_config())

@@ -155,6 +155,10 @@ jobs:
       - name: Run Clippy with every feature
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
+      # With `tls-rustls` on too, redis-rs uses rustls, so the native-tls tests only build alone.
+      - name: Run Clippy with native-tls
+        run: cargo clippy -p sisa-lock-redis --all-targets --features tls-native-tls --locked -- -D warnings
+
       # docs.rs builds every published crate with every feature; a broken link fails here instead.
       - name: Build the docs
         run: cargo doc --workspace --no-deps --all-features --locked
@@ -239,8 +243,8 @@ jobs:
           fi
           cargo semver-checks "${packages[@]}" --all-features --baseline-rev "$BASE"
 
-  # The whole workspace with every feature, on every PR and push, against Redis 8. The Redis tests
-  # start their servers in Docker.
+  # The whole workspace with every feature, on every PR and push, against Redis 8: one server,
+  # Cluster, Sentinel and TLS. The Redis tests start their servers in Docker.
   test:
     name: test
     needs: changes
@@ -272,6 +276,11 @@ jobs:
 
       - name: Run the tests
         run: cargo nextest run --profile ci --workspace --all-features --locked
+
+      # Every feature above, so the TLS tests ran on rustls. The native-tls ones build only without
+      # it.
+      - name: Run the native-tls tests
+        run: cargo nextest run --profile ci -p sisa-lock-redis --features tls-native-tls --test native_tls --locked
 
       # nextest doesn't run the examples in doc comments.
       - name: Run the doc tests
@@ -317,6 +326,9 @@ jobs:
 
       - name: Run the Redis tests
         run: cargo nextest run --profile ci -p sisa-lock-redis --all-features --locked
+
+      - name: Run the native-tls tests
+        run: cargo nextest run --profile ci -p sisa-lock-redis --features tls-native-tls --test native_tls --locked
 
   # The check the main ruleset requires: skipped jobs pass, failed or cancelled ones fail. A skipped
   # job reports no check, so the jobs themselves can't be required directly.
