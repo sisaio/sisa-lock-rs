@@ -6,6 +6,7 @@
 //! - [`RedisTls`]: a server that only speaks TLS, with or without asking for a client certificate.
 //! - [`Proxy`]: a TCP proxy in front of a server that a test can cut, as a network split would.
 //! - [`eventually`]: waits for something another task does.
+//! - [`contract`]: the guarantees every provider gives, as checks each backend's tests run.
 //!
 //! `REDIS_IMAGE` picks the server for all of them: Redis, Valkey, Dragonfly or Garnet. Each is
 //! started the way the lock scripts need it; Garnet, for one, runs Lua only with `--lua`.
@@ -20,6 +21,7 @@
 )]
 
 mod cluster;
+pub mod contract;
 mod proxy;
 mod sentinel;
 mod server;
