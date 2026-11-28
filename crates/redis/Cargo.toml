@@ -17,6 +17,13 @@ categories = ["concurrency", "database", "asynchronous"]
 [lints]
 workspace = true
 
+[features]
+# `rediss://` URLs: TLS through rustls, trusting the system's root certificates, with aws-lc-rs as
+# rustls's crypto provider. The same feature of sisa-caching-redis.
+tls-rustls = ["sisa-caching-redis/tls-rustls", "sisa-lock-testing/rustls"]
+# `rediss://` URLs: TLS through the system's library (OpenSSL, Schannel or Security.framework).
+tls-native-tls = ["sisa-caching-redis/tls-native-tls"]
+
 [dependencies]
 # The contract this crate implements.
 sisa-lock-core = { workspace = true }
