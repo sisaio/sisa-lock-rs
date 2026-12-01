@@ -8,20 +8,27 @@ change to any of them is breaking.
 A full lock name is `{namespace}:{name}`: the provider's namespace, a colon, and the name the
 caller passed. Each part, and the whole, is 1 to 512 bytes of UTF-8 with no whitespace, no
 control characters and no `{` or `}`: Redis reads braces as a hash tag, and the key already puts
-the name inside one.
+the last level inside one. The levels, the pieces between `:`, are never empty, so a part can't
+start or end with `:` or hold `::`.
+
+Nothing is added in front of the name in a key, so the namespace is what keeps a service's locks
+apart from its other keys. Name it for the locks, such as `<app>:lock`.
 
 ## Redis
 
-Each lock is two keys. Both carry the full name as their hash tag, so they live in one slot on a
-cluster and one script can touch both.
+Each lock is two keys: the full name with its last level in braces, and that key with `:fence`.
+Both carry the last level as their hash tag, so they live in one slot on a cluster and one script
+can touch both. Only the last level is in braces, so key browsers that split on `:` show the
+name's levels as folders.
 
 | Key | Type | Value | Expiry |
 | --- | --- | --- | --- |
-| `sisa-lock:{<full name>}` | string | The holder's owner token: 32 lowercase hex digits | The lease's TTL, as `PX` |
-| `sisa-lock:{<full name>}:fence` | string | The last fence, a decimal integer | None |
+| `<parent>:{<last>}` | string | The holder's owner token: 32 lowercase hex digits | The lease's TTL, as `PX` |
+| `<parent>:{<last>}:fence` | string | The last fence, a decimal integer | None |
 
-For example, `billing`'s lock `tenant-7:invoice-run` is `sisa-lock:{billing:tenant-7:invoice-run}`
-and `sisa-lock:{billing:tenant-7:invoice-run}:fence`.
+`<last>` is the full name's last level and `<parent>` every level before it. For example,
+`billing:lock`'s lock `tenant-7:invoice-run` is `billing:lock:tenant-7:{invoice-run}` and
+`billing:lock:tenant-7:{invoice-run}:fence`.
 
 Each step is one Lua script, so it is atomic on the server:
 

@@ -35,15 +35,19 @@ end
 return 0
 ";
 
-/// The key that holds the lock's owner while it is held: `sisa-lock:{<name>}`.
+/// The key that holds the lock's owner while it is held: the full name with its last level as the
+/// hash tag, such as `app:lock:job:{expire-passes}`. Only the last level is in braces, so key
+/// browsers that split on `:` show the name's levels as folders.
 pub(crate) fn lock_key(name: &str) -> String {
-    format!("sisa-lock:{{{name}}}")
+    // A full name always holds the `:` after its namespace, and no level is empty.
+    let (parent, last) = name.rsplit_once(':').unwrap_or(("", name));
+    format!("{parent}:{{{last}}}")
 }
 
-/// The key that holds the lock's last fence, which never expires: `sisa-lock:{<name>}:fence`.
-/// The hash tag puts it in the lock key's slot, so one script can touch both on a cluster.
+/// The key that holds the lock's last fence, which never expires: the lock key and `:fence`.
+/// The shared hash tag puts it in the lock key's slot, so one script can touch both on a cluster.
 pub(crate) fn fence_key(name: &str) -> String {
-    format!("sisa-lock:{{{name}}}:fence")
+    format!("{}:fence", lock_key(name))
 }
 
 /// A TTL in whole milliseconds, at least 1, as `PX` and `PEXPIRE` take it.
@@ -143,9 +147,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_keys_share_the_names_hash_tag() {
-        assert_eq!(lock_key("app:job"), "sisa-lock:{app:job}");
-        assert_eq!(fence_key("app:job"), "sisa-lock:{app:job}:fence");
+    fn both_keys_share_the_last_levels_hash_tag() {
+        assert_eq!(lock_key("app:job"), "app:{job}");
+        assert_eq!(fence_key("app:job"), "app:{job}:fence");
+        assert_eq!(
+            lock_key("app:lock:job:expire-passes"),
+            "app:lock:job:{expire-passes}"
+        );
+        assert_eq!(
+            fence_key("app:lock:job:expire-passes"),
+            "app:lock:job:{expire-passes}:fence"
+        );
     }
 
     #[test]

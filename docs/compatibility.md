@@ -9,8 +9,8 @@
 ## Redis-family servers
 
 The Redis locks need a server that runs Lua scripts with `SET NX PX`, `INCR`, `GET`, `PEXPIRE` and
-`DEL`. Each lock is two keys with one hash tag, `sisa-lock:{<name>}` and `sisa-lock:{<name>}:fence`,
-so each script touches one slot.
+`DEL`. Each lock is two keys with one hash tag, the name's last level: `<parent>:{<last>}` and
+`<parent>:{<last>}:fence`, so each script touches one slot.
 
 | Server | One primary | Cluster | Sentinel | TLS |
 | --- | --- | --- | --- | --- |
