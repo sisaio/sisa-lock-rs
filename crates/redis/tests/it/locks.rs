@@ -10,6 +10,17 @@ use sisa_lock_core::{
 use sisa_lock_redis::RedisLocks;
 use sisa_lock_testing::Redis;
 
+/// The documented lock key: the full name with its last level as the hash tag.
+fn lock_key(name: &str) -> String {
+    let (parent, last) = name.rsplit_once(':').unwrap();
+    format!("{parent}:{{{last}}}")
+}
+
+/// The documented fence key: the lock key and `:fence`.
+fn fence_key(name: &str) -> String {
+    format!("{}:fence", lock_key(name))
+}
+
 /// Locks in a namespace no other test uses, so tests can share a server under `REDIS_URL`.
 pub(crate) async fn locks(redis: &Redis) -> RedisLocks {
     let namespace = format!("test-{}", Owner::new().as_str());
@@ -156,10 +167,7 @@ async fn a_lock_whose_key_is_deleted_is_reported_lost() {
         .unwrap();
     let mut connection = redis.connection().await;
 
-    let _: () = connection
-        .del(format!("sisa-lock:{{{}}}", guard.name()))
-        .await
-        .unwrap();
+    let _: () = connection.del(lock_key(guard.name())).await.unwrap();
 
     let started = tokio::time::Instant::now();
     lost(&guard).await;
@@ -182,22 +190,10 @@ async fn a_lock_is_stored_as_the_documented_keys() {
     let mut connection = redis.connection().await;
     let name = guard.name().to_string();
 
-    let owner: String = connection
-        .get(format!("sisa-lock:{{{name}}}"))
-        .await
-        .unwrap();
-    let ttl_ms: i64 = connection
-        .pttl(format!("sisa-lock:{{{name}}}"))
-        .await
-        .unwrap();
-    let fence: u64 = connection
-        .get(format!("sisa-lock:{{{name}}}:fence"))
-        .await
-        .unwrap();
-    let fence_ttl: i64 = connection
-        .pttl(format!("sisa-lock:{{{name}}}:fence"))
-        .await
-        .unwrap();
+    let owner: String = connection.get(lock_key(&name)).await.unwrap();
+    let ttl_ms: i64 = connection.pttl(lock_key(&name)).await.unwrap();
+    let fence: u64 = connection.get(fence_key(&name)).await.unwrap();
+    let fence_ttl: i64 = connection.pttl(fence_key(&name)).await.unwrap();
 
     assert_eq!(owner.len(), 32);
     assert!(ttl_ms > 25_000 && ttl_ms <= 30_000, "{ttl_ms}");

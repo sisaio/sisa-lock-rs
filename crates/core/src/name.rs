@@ -19,8 +19,11 @@ fn check(name: &str) -> Result<(), LockError> {
     {
         "holds whitespace or a control character"
     } else if name.contains(['{', '}']) {
-        // Redis reads `{...}` as a hash tag, and the Redis backend puts the name inside one.
+        // Redis reads `{...}` as a hash tag, and the Redis backend puts the last level in one.
         "holds `{` or `}`"
+    } else if name.split(':').any(str::is_empty) {
+        // An empty last level would be `{}`, which Redis doesn't read as a hash tag.
+        "has an empty level: a leading, trailing or doubled `:`"
     } else {
         return Ok(());
     };
@@ -35,7 +38,8 @@ fn check(name: &str) -> Result<(), LockError> {
 /// `billing:tenant-7:invoice-run`. Name locks `{service}:{tenant}:{resource}`, with the service
 /// as the namespace.
 ///
-/// A part is 1 to 512 bytes with no whitespace, control characters, `{` or `}`.
+/// A part is 1 to 512 bytes with no whitespace, control characters, `{` or `}`, and none of its
+/// levels, the pieces between `:`, is empty.
 ///
 /// ```
 /// use sisa_lock_core::LockName;
@@ -107,6 +111,9 @@ mod tests {
             "tab\there",
             "{tag}",
             "x}",
+            ":job",
+            "job:",
+            "tenant::job",
             &"n".repeat(MAX_NAME_LEN + 1),
         ] {
             let error = LockName::new("app", name).unwrap_err();

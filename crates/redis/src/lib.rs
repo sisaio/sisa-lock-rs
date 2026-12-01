@@ -11,11 +11,14 @@
 //!
 //! | Key | Value |
 //! | --- | --- |
-//! | `sisa-lock:{<name>}` | The holder's owner token, with the lease's TTL as the key's `PX` |
-//! | `sisa-lock:{<name>}:fence` | The last fence, an integer incremented by each acquire; never expires |
+//! | `<parent>:{<last>}` | The holder's owner token, with the lease's TTL as the key's `PX` |
+//! | `<parent>:{<last>}:fence` | The last fence, an integer incremented by each acquire; never expires |
 //!
-//! `<name>` is the full lock name, `{namespace}:{name}`. Both keys share the hash tag, so the
-//! scripts run on Cluster. An acquire is `SET lock owner NX PX ttl` and, only when it succeeds,
+//! `<last>` is the last level of the full lock name, `{namespace}:{name}`, and `<parent>` every
+//! level before it: `app:lock`'s lock `job:expire-passes` is `app:lock:job:{expire-passes}`. Only the
+//! last level is the hash tag, so key browsers show the levels as folders, and both keys share it,
+//! so the scripts run on Cluster. Nothing else is added: the namespace keeps a service's locks
+//! apart from its other keys, so name it for its locks, such as `<app>:lock`. An acquire is `SET lock owner NX PX ttl` and, only when it succeeds,
 //! `INCR fence`, in one script; renew and release compare the owner before `PEXPIRE` or `DEL`.
 //!
 //! ```no_run
