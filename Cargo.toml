@@ -65,7 +65,7 @@ thiserror = { version = "2.0.21" }
 # Tests: the shared helpers, a Redis server per test in Docker, and certificates for the TLS test
 # server, made when a test starts.
 sisa-lock-testing = { path = "crates/testing" }
-testcontainers = { version = "0.28.0", default-features = false }
+testcontainers = { version = "0.29.2", default-features = false }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 
 # Serialization: settings.
