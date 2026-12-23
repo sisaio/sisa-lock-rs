@@ -157,6 +157,58 @@ async fn renew_and_release_by_another_owner_change_nothing() {
 }
 
 #[tokio::test]
+async fn the_same_owner_takes_its_lock_again() {
+    let redis = Redis::start().await;
+    let locks = locks(&redis).await;
+    let backend = locks.backend();
+    let name = LockName::new(locks.namespace(), "job").unwrap();
+    let holder = Owner::new();
+    let ttl = Duration::from_secs(30);
+
+    // As when a cluster connection loses the reply and sends the script again.
+    let first = backend.acquire(&name, &holder, ttl).await.unwrap();
+    let again = backend.acquire(&name, &holder, ttl).await.unwrap();
+
+    assert!(first.is_some());
+    assert!(again > first, "{again:?} > {first:?}");
+    let stranger = backend.acquire(&name, &Owner::new(), ttl).await.unwrap();
+    assert_eq!(stranger, None);
+}
+
+#[tokio::test]
+async fn a_fence_that_cant_increase_leaves_no_lock_behind() {
+    let redis = Redis::start().await;
+    let locks = locks(&redis).await;
+    let name = format!("{}:job", locks.namespace());
+    let mut connection = redis.connection().await;
+    let _: () = connection
+        .set(fence_key(&name), "not a number")
+        .await
+        .unwrap();
+
+    let error = locks.try_acquire("job", &lease(30_000)).await.unwrap_err();
+
+    assert!(matches!(error, LockError::Backend(_)), "{error}");
+    let held: bool = connection.exists(lock_key(&name)).await.unwrap();
+    assert!(!held);
+}
+
+#[tokio::test]
+async fn an_acquire_that_timed_out_leaves_no_lock_behind() {
+    let redis = Redis::start().await;
+    let locks = locks(&redis).await;
+
+    // The frozen server gets the script, and runs it once it is back.
+    redis.pause().await;
+    locks.try_acquire("job", &lease(30_000)).await.unwrap_err();
+    redis.unpause().await;
+
+    let options = lease(30_000).with_wait(Duration::from_secs(10));
+    let guard = locks.acquire("job", &options).await.unwrap();
+    guard.release().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_lock_whose_key_is_deleted_is_reported_lost() {
     let redis = Redis::start().await;
     let locks = locks(&redis).await;

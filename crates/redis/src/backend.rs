@@ -9,13 +9,20 @@ use sisa_lock_core::{
     backend::{LockBackend, Owner},
 };
 
-/// Sets the lock key to the owner with a TTL if it isn't set, and only then increments the fence
-/// key, in one step on the server. Returns the new fence, or nil when another owner holds it.
+/// Unless another owner holds the lock key, increments the fence key and sets the lock key to the
+/// owner with a TTL, in one step on the server. Returns the new fence, or nil when another owner
+/// holds it.
+///
+/// The same owner takes it again, since a cluster connection sends a script twice when its reply
+/// is lost. The fence comes first, so when it fails no lock is left behind.
 const ACQUIRE: &str = r"
-if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
-  return redis.call('INCR', KEYS[2])
+local holder = redis.call('GET', KEYS[1])
+if holder and holder ~= ARGV[1] then
+  return false
 end
-return false
+local fence = redis.call('INCR', KEYS[2])
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return fence
 ";
 
 /// Extends the lock key's TTL only while it still holds the owner. Returns 1, or 0 when it

@@ -27,13 +27,15 @@ When correctness depends on the lock, pass the guard's fence to every write it p
 the resource reject a fence lower than the highest it has seen. On Redis, the fence itself can go
 backwards after a failover, so use a backend whose fence survives failover for those locks.
 
+Run Redis locks on a server with `maxmemory-policy noeviction`: any other policy, as caches often
+have, can delete a held lock when the server is full.
+
 ## Usage
 
 Read the `[lock]` settings from the service's config and build the provider they name:
 
 ```rust,no_run
-use std::time::Duration;
-use sisa_lock::{LockError, LockOptions, LockProvider, LockSettings, ProviderKind};
+use sisa_lock::{LockError, LockProvider, LockSettings, ProviderKind};
 
 async fn nightly_invoices() -> Result<(), LockError> {
     // Usually read from the service's config: `[lock]` with `provider = "redis"`.
@@ -42,7 +44,8 @@ async fn nightly_invoices() -> Result<(), LockError> {
     settings.namespace = Some("billing".to_owned());
 
     let locks = sisa_lock::connect(&settings, "redis://127.0.0.1:6379").await?;
-    let options = LockOptions::lease(Duration::from_secs(30));
+    // The settings' TTL, wait and renewal. `LockOptions::lease(ttl)` sets its own instead.
+    let options = locks.options();
 
     let Some(guard) = locks.try_acquire("tenant-7:invoice-run", &options).await? else {
         return Ok(()); // another instance runs it
