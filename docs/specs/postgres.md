@@ -22,11 +22,18 @@ PostgreSQL's own advisory locks.
 
 ## Behaviour
 
-- Acquire is one `INSERT ... ON CONFLICT (name) DO UPDATE ... WHERE expires_at < now() OR owner =
-  $owner RETURNING fence`, with the fence from `nextval('sisa_lock_fence')`. Renew and release
-  filter on the owner. Every time is the database's `now()`, never the client's clock.
+- Acquire is one transaction of two statements. The first takes `pg_advisory_xact_lock` on the
+  name's hash. The second is `INSERT ... ON CONFLICT (name) DO UPDATE ... WHERE expires_at <
+  clock_timestamp() OR owner = $owner RETURNING fence`, with the fence from
+  `nextval('sisa_lock_fence')`.
+- The advisory lock keeps the fences in order. `nextval` runs before the insert waits for another
+  transaction's row, so without it a slow waiter can take the lock with a lower fence than the
+  holder before it: 217 of 2,860 acquires did in a test with 16 clients whose release deletes the
+  row, and none of 9,668 with it.
+- Renew and release filter on the owner. Every time is the database's clock, never the client's.
 - A cleanup task deletes rows past `expires_at` on `cleanup.cron` (`0 * * * *`), one instance at
-  a time. The sequence never goes back, so deleting rows never lowers a later fence.
+  a time. The sequence never goes back, and with acquires of a name in order, deleting rows never
+  lowers a later fence.
 - A lock name is hashed to an `i64` advisory-lock id with SipHash under a fixed key, so other
   languages can take the same lock; logs show the plain name.
 - With `pgbouncer = true`, `try_session_lock` refuses: transaction pooling would land the session

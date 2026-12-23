@@ -25,15 +25,26 @@ Every PR runs the tests on Redis 8; each push to main runs them on every server 
 sisa-caching-redis and pass it to `RedisLocks::new`, so a service shares one Redis client between
 its cache and its locks.
 
+### Eviction
+
+Run the locks on a server with `maxmemory-policy noeviction`. Any other policy can delete a held
+lock when the server reaches `maxmemory`, and a second holder then gets it. The `allkeys` policies
+can also delete a fence key, and that lock's fences start again at 1. The `volatile` policies pick
+from keys with a TTL, which every held lock has. A cache often runs with such a policy, so sharing
+its client is safe only when its server doesn't evict.
+
 ### Cluster
 
 Give `RedisLocks::new` a `ClusterConnection`. Each script goes to the primary that owns the lock's
-slot, and locks with different names spread over the primaries.
+slot, and locks spread over the primaries by the last level of their names. Locks that share it,
+such as `tenant-1:invoice-run` and `tenant-2:invoice-run`, share a slot and so a primary. For many
+busy locks of one kind, put the part that varies last: `invoice-run:tenant-1`.
 
 A lock whose slot moves keeps working once its keys have moved with it: the client follows the
-`MOVED` or `ASK` reply (not tested yet). A slot assigned to another node without its keys, as after losing a primary
-that had no replica, loses the lock: the next renewal finds no owner and `lost()` fires. The fence
-key goes with it, so the next holder can see a fence that is not higher than the last one.
+`MOVED` reply, which the tests cover, or the `ASK` one, which they don't. A slot assigned to another
+node without its keys, as after losing a primary that had no replica, loses the lock: the next
+renewal finds no owner and `lost()` fires. The fence key goes with it, so the next holder can see a
+fence that is not higher than the last one.
 
 ### Sentinel
 
