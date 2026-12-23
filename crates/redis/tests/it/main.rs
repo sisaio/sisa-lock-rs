@@ -7,5 +7,6 @@
 mod cluster;
 mod contract;
 mod locks;
+mod processes;
 mod sentinel;
 mod tls;

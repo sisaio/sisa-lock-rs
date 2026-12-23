@@ -50,6 +50,22 @@ async fn a_dropped_guard_frees_the_lock() {
 }
 
 #[tokio::test]
+async fn a_lock_whose_slot_moved_is_taken_on_its_new_primary() {
+    let cluster = RedisCluster::start().await;
+    let locks = locks(&cluster, &namespace()).await;
+
+    // The connection still has the old slot map, so its first script meets a `MOVED`.
+    let owner = cluster.move_slot("{job}").await;
+
+    contract::a_takeover_gets_a_higher_fence(&locks, "job").await;
+    assert_eq!(
+        key_count(&owner).await,
+        1,
+        "the fence is on the new primary"
+    );
+}
+
+#[tokio::test]
 async fn locks_spread_over_every_primary_with_both_keys_on_one() {
     let cluster = RedisCluster::start().await;
     let locks = locks(&cluster, &namespace()).await;
