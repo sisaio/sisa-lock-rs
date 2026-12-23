@@ -31,11 +31,12 @@ name's levels as folders.
 `billing:lock`'s lock `tenant-7:invoice-run` is `billing:lock:tenant-7:{invoice-run}` and
 `billing:lock:tenant-7:{invoice-run}:fence`.
 
-Each step is one Lua script, so it is atomic on the server:
+Each step is one Lua script, so it is atomic on the server. Garnet needs a
+[flag](compatibility.md#garnet) for that:
 
 | Step | Script | Returns |
 | --- | --- | --- |
-| Acquire | If `GET lock` is empty or the owner, `INCR fence`, then `SET lock owner PX ttl` | The new fence, or nil when another owner holds the lock |
+| Acquire | `SET lock owner NX PX ttl`, or `PEXPIRE lock ttl` if `GET lock` is the owner already, then `INCR fence`; if that fails, `DEL lock` | The new fence, or nil when another owner holds the lock |
 | Renew | If `GET lock` is the owner, `PEXPIRE lock ttl` | 1, or 0 when the owner no longer holds it |
 | Release | If `GET lock` is the owner, `DEL lock` | 1, or 0 when the owner no longer holds it |
 

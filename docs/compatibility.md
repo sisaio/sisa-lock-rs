@@ -25,6 +25,14 @@ Every PR runs the tests on Redis 8; each push to main runs them on every server 
 sisa-caching-redis and pass it to `RedisLocks::new`, so a service shares one Redis client between
 its cache and its locks.
 
+### Garnet
+
+Start Garnet with `--lua --lua-transaction-mode`. The scripts need `--lua`. Without
+`--lua-transaction-mode`, Garnet runs other clients' commands in between a script's own. An acquire
+still gives the lock to one holder, since a single `SET NX` decides it. But a renewal or a release
+that runs just as its lease ends can extend or delete the next holder's lock. CI runs the tests
+with `--lua` alone, the harder case.
+
 ### Eviction
 
 Run the locks on a server with `maxmemory-policy noeviction`. Any other policy can delete a held

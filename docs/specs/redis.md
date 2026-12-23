@@ -39,6 +39,8 @@ Those of [core](core.md), and:
   holder the lock, and before the fence key did, a fence no higher than the first's.
 - The server must not evict keys: set `maxmemory-policy noeviction`. The provider doesn't check it,
   since `CONFIG` and `INFO` are often closed to a service's user.
+- On Garnet a script is one step only with `--lua-transaction-mode`: see
+  [Garnet](../compatibility.md#garnet).
 - Leases run on the server's clock; the guard's margin covers network time, not a server clock
   that jumps.
 - What works on which server and setup is in [Compatibility](../compatibility.md).

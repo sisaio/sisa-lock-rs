@@ -9,19 +9,24 @@ use sisa_lock_core::{
     backend::{LockBackend, Owner},
 };
 
-/// Unless another owner holds the lock key, increments the fence key and sets the lock key to the
-/// owner with a TTL, in one step on the server. Returns the new fence, or nil when another owner
-/// holds it.
+/// Sets the lock key to the owner with a TTL if it isn't set, then increments the fence key.
+/// Returns the new fence, or nil when another owner holds it.
 ///
-/// The same owner takes it again, since a cluster connection sends a script twice when its reply
-/// is lost. The fence comes first, so when it fails no lock is left behind.
+/// `SET NX` decides who gets the lock, not a `GET` before it: Garnet runs the commands of two
+/// scripts in between each other unless told not to. The same owner takes the lock again, since a
+/// cluster connection sends a script twice when its reply is lost. When the fence fails, the lock
+/// key is deleted, so no lock is left behind.
 const ACQUIRE: &str = r"
-local holder = redis.call('GET', KEYS[1])
-if holder and holder ~= ARGV[1] then
-  return false
+if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
+  if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return false
+  end
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
-local fence = redis.call('INCR', KEYS[2])
-redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+local fence = redis.pcall('INCR', KEYS[2])
+if type(fence) == 'table' then
+  redis.call('DEL', KEYS[1])
+end
 return fence
 ";
 
@@ -96,7 +101,7 @@ impl<C> fmt::Debug for RedisBackend<C> {
     }
 }
 
-// Each call is one script, which the server runs as one step.
+// Each call is one script, which the server runs as one step (Garnet with `--lua-transaction-mode`).
 impl<C: RedisConnection> LockBackend for RedisBackend<C> {
     const PROVIDER: &'static str = "redis";
 
