@@ -10,6 +10,10 @@ use std::{
 
 use crate::{error::LockError, name::LockName};
 
+/// The longest an acquire or a release waits for the backend's answer, whatever timeouts its
+/// connection has.
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// A 64-bit value no other call in this process returns, and no other process can guess:
 /// SipHash of a counter, under a key the standard library seeds from the system's randomness.
 fn unique_u64() -> u64 {
@@ -65,7 +69,8 @@ pub trait LockBackend: Send + Sync + 'static {
 
     /// Takes `name` for `owner` for `ttl` if nobody holds it, and returns the lock's next fence:
     /// higher than every fence any earlier acquire of `name` returned. `None` when another owner
-    /// holds it.
+    /// holds it. When `owner` holds it already, because the connection sent the call twice, it
+    /// takes the lease again rather than returning `None`.
     fn acquire(
         &self,
         name: &LockName,
