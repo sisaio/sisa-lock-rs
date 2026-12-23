@@ -300,11 +300,12 @@ jobs:
         run: cargo test --doc --workspace --all-features --locked
 
   # The lock tests on each Redis-family server the crate supports, on main only to keep Actions
-  # minutes down. x86, since not every image ships for arm.
+  # minutes down. x86, since not every image ships for arm. It asks for `coverage`, any code change,
+  # since `code` is false when the PR's CI passed, and that ran on Redis 8 only.
   redis-family:
     name: redis-family (${{ matrix.image }})
     needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.coverage == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
