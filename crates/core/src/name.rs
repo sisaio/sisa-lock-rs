@@ -36,7 +36,8 @@ fn check(name: &str) -> Result<(), LockError> {
 
 /// A checked lock name, with its namespace in front: `{namespace}:{name}`, such as
 /// `billing:tenant-7:invoice-run`. Name locks `{service}:{tenant}:{resource}`, with the service
-/// as the namespace.
+/// as the namespace. The two aren't marked off: `c` in the namespace `a:b` is the same lock as `b:c`
+/// in the namespace `a`.
 ///
 /// A part is 1 to 512 bytes with no whitespace, control characters, `{` or `}`, and none of its
 /// levels, the pieces between `:`, is empty.

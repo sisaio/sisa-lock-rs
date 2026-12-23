@@ -1,5 +1,5 @@
 //! A backend in memory for the unit tests, with its leases on Tokio's clock and switches that
-//! make renewals fail or hang.
+//! make calls fail, hang or panic.
 
 use std::{
     collections::HashMap,
@@ -33,6 +33,12 @@ pub(crate) struct Switches {
     pub(crate) renew_fails: AtomicBool,
     /// Renewals never answer.
     pub(crate) renew_hangs: AtomicBool,
+    /// Renewals panic, which ends the guard's task.
+    pub(crate) renew_panics: AtomicBool,
+    /// Acquires take the lock but never answer, as when the reply is lost.
+    pub(crate) acquire_hangs: AtomicBool,
+    /// Releases never answer.
+    pub(crate) release_hangs: AtomicBool,
     pub(crate) renewals: AtomicUsize,
     pub(crate) releases: AtomicUsize,
 }
@@ -46,6 +52,28 @@ pub(crate) struct MemoryBackend {
 impl MemoryBackend {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One acquire, as the server runs it: the next fence, or `None` when another owner holds
+    /// `name`.
+    fn take(&self, name: &LockName, owner: &Owner, ttl: Duration) -> Option<u64> {
+        let now = Instant::now();
+        let mut state = self.state();
+
+        if state
+            .leases
+            .get(&**name)
+            .is_some_and(|(holder, ends)| holder != owner && *ends > now)
+        {
+            return None;
+        }
+
+        state
+            .leases
+            .insert(name.to_string(), (owner.clone(), now + ttl));
+        let fence = state.fences.entry(name.to_string()).or_default();
+        *fence += 1;
+        Some(*fence)
     }
 
     /// Whether `name` has a live lease.
@@ -80,23 +108,12 @@ impl LockBackend for MemoryBackend {
         owner: &Owner,
         ttl: Duration,
     ) -> Result<Option<u64>, LockError> {
-        let now = Instant::now();
-        let mut state = self.state();
+        let taken = self.take(name, owner, ttl);
 
-        if state
-            .leases
-            .get(&**name)
-            .is_some_and(|(_, ends)| *ends > now)
-        {
-            return Ok(None);
+        if self.switches.acquire_hangs.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
         }
-
-        state
-            .leases
-            .insert(name.to_string(), (owner.clone(), now + ttl));
-        let fence = state.fences.entry(name.to_string()).or_default();
-        *fence += 1;
-        Ok(Some(*fence))
+        Ok(taken)
     }
 
     async fn renew(
@@ -107,6 +124,10 @@ impl LockBackend for MemoryBackend {
     ) -> Result<bool, LockError> {
         self.switches.renewals.fetch_add(1, Ordering::Relaxed);
 
+        assert!(
+            !self.switches.renew_panics.load(Ordering::Relaxed),
+            "the test asked this renewal to panic"
+        );
         if self.switches.renew_hangs.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
@@ -127,6 +148,10 @@ impl LockBackend for MemoryBackend {
 
     async fn release(&self, name: &LockName, owner: &Owner) -> Result<bool, LockError> {
         self.switches.releases.fetch_add(1, Ordering::Relaxed);
+
+        if self.switches.release_hangs.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
 
         let mut state = self.state();
         if state

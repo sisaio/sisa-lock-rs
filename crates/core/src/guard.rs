@@ -1,16 +1,20 @@
 //! The guard an acquire returns, and the task that renews its lease while it is held.
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use tokio::{
     sync::oneshot,
-    time::{Instant, sleep_until, timeout_at},
+    time::{Instant, sleep_until, timeout, timeout_at},
 };
 use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
 use tracing::Instrument;
 
 use crate::{
-    backend::{LockBackend, Owner},
+    backend::{CALL_TIMEOUT, LockBackend, Owner},
     error::LockError,
     metrics::{LostReason, Metrics, Operation},
     name::LockName,
@@ -18,6 +22,47 @@ use crate::{
 
 /// What `release` sends the renewal task: where to send the outcome.
 type ReleaseRequest = oneshot::Sender<Result<(), LockError>>;
+
+/// Until when the holder may trust its lease, shared by the guard and its renewal task. The guard
+/// compares it with the clock itself, so a holder that was paused past it finds out even when the
+/// task hasn't run yet.
+#[derive(Clone)]
+struct Validity {
+    /// Cancelled once the lease may have ended, and never renewed after that.
+    lost: CancellationToken,
+    until: Arc<Mutex<Instant>>,
+}
+
+impl Validity {
+    fn new(until: Instant) -> Self {
+        Self {
+            lost: CancellationToken::new(),
+            until: Arc::new(Mutex::new(until)),
+        }
+    }
+
+    /// Whether the lease may have ended. Reports it lost when the clock says so first.
+    fn is_over(&self) -> bool {
+        // Held until the token is cancelled, so `extend` can't renew a lease reported lost.
+        let until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        if Instant::now() >= *until {
+            self.lost.cancel();
+        }
+
+        self.lost.is_cancelled()
+    }
+
+    /// Moves the end to `until`. `false` when the lease was over already.
+    fn extend(&self, until: Instant) -> bool {
+        let mut current = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.lost.is_cancelled() || Instant::now() >= *current {
+            return false;
+        }
+
+        *current = until;
+        true
+    }
+}
 
 /// One held lease, as the renewal task keeps it.
 pub(crate) struct Lease<B> {
@@ -39,30 +84,25 @@ impl<B: LockBackend> Lease<B> {
     /// Renews the lease until the guard is released or dropped, and cancels `lost` when the
     /// backend refuses a renewal or can't renew it before the margin. Then waits for the guard to
     /// go, and releases the lease unless it was lost.
-    async fn hold(self, lost: CancellationToken, mut stop: oneshot::Receiver<ReleaseRequest>) {
+    async fn hold(self, validity: Validity, mut stop: oneshot::Receiver<ReleaseRequest>) {
         // Counted from when each successful call was sent, so the guard never thinks it holds the
         // lease longer than the server does.
-        let mut ends = self.acquired_at + self.ttl;
+        let mut lost_at = self.lost_at(self.acquired_at);
         let mut next_renewal = self.renew_every.map(|every| self.acquired_at + every);
 
         loop {
-            let lost_at = ends - self.margin;
             let wake = next_renewal.map_or(lost_at, |renewal| renewal.min(lost_at));
 
             tokio::select! {
                 biased;
-                request = &mut stop => return self.release(request.ok()).await,
+                request = &mut stop => return self.release(&validity, request.ok()).await,
                 () = sleep_until(wake) => {}
             }
 
-            if Instant::now() >= lost_at {
-                let reason = if self.renew_every.is_some() {
-                    LostReason::Timeout
-                } else {
-                    LostReason::Expired
-                };
+            if validity.is_over() {
+                let reason = self.ran_out();
                 tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: its lease ran out before a renewal");
-                return self.lose(lost, stop, reason).await;
+                return self.lose(&validity, stop, reason).await;
             }
 
             let Some(every) = self.renew_every else {
@@ -70,23 +110,30 @@ impl<B: LockBackend> Lease<B> {
             };
             let sent = Instant::now();
 
-            match timeout_at(
+            let renewal = timeout_at(
                 lost_at,
                 self.backend
                     .renew(&self.name, &self.owner, self.ttl)
                     .instrument(
                         tracing::debug_span!("lock renew", lock = %self.name, fence = self.fence),
                     ),
-            )
-            .await
-            {
-                Ok(Ok(true)) => {
-                    ends = sent + self.ttl;
+            );
+            let renewed = tokio::select! {
+                biased;
+                // The release doesn't wait for a renewal that hangs. If that renewal still runs
+                // on the server, it finds the owner gone and changes nothing.
+                request = &mut stop => return self.release(&validity, request.ok()).await,
+                renewed = renewal => renewed,
+            };
+
+            match renewed {
+                Ok(Ok(true)) if validity.extend(self.lost_at(sent)) => {
+                    lost_at = self.lost_at(sent);
                     next_renewal = Some(sent + every);
                 }
                 Ok(Ok(false)) => {
                     tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: the backend refused a renewal");
-                    return self.lose(lost, stop, LostReason::Refused).await;
+                    return self.lose(&validity, stop, LostReason::Refused).await;
                 }
                 // Tried again soon, until the margin: the lease still holds on the server.
                 Ok(Err(error)) => {
@@ -94,24 +141,30 @@ impl<B: LockBackend> Lease<B> {
                     tracing::warn!(lock = %self.name, fence = self.fence, error = %error, "a lock renewal failed");
                     next_renewal = Some(Instant::now() + every / 3);
                 }
-                Err(_elapsed) => {
+                // No answer, or one that came too late.
+                Ok(Ok(true)) | Err(_) => {
                     tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: the backend didn't renew it in time");
-                    return self.lose(lost, stop, LostReason::Timeout).await;
+                    return self.lose(&validity, stop, LostReason::Timeout).await;
                 }
             }
         }
+    }
+
+    /// When to report a lease lost that was taken or renewed by a call sent at `sent`.
+    fn lost_at(&self, sent: Instant) -> Instant {
+        sent + self.ttl - self.margin
     }
 
     /// Reports the lease lost, then answers `release` with [`LockError::Lost`]. Nothing is sent
     /// to the backend: another holder may have the lock by now.
     async fn lose(
         self,
-        lost: CancellationToken,
+        validity: &Validity,
         stop: oneshot::Receiver<ReleaseRequest>,
         reason: LostReason,
     ) {
         self.metrics.lost(reason);
-        lost.cancel();
+        validity.lost.cancel();
 
         if let Ok(reply) = stop.await {
             let _ = reply.send(Err(self.lost_error()));
@@ -120,13 +173,21 @@ impl<B: LockBackend> Lease<B> {
 
     /// Releases the lease. `reply` is where `release` waits for the outcome; without it the guard
     /// was dropped, so a failure is only logged.
-    async fn release(self, reply: Option<ReleaseRequest>) {
-        let released = self
-            .backend
-            .release(&self.name, &self.owner)
-            .instrument(tracing::debug_span!("lock release", lock = %self.name, fence = self.fence))
-            .await;
+    async fn release(self, validity: &Validity, reply: Option<ReleaseRequest>) {
+        let released = timeout(
+            CALL_TIMEOUT,
+            self.backend.release(&self.name, &self.owner).instrument(
+                tracing::debug_span!("lock release", lock = %self.name, fence = self.fence),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_elapsed| Err(LockError::no_answer("release")));
         let outcome = match released {
+            // The guard already told its holder that the lock was lost.
+            Ok(true) if validity.lost.is_cancelled() => {
+                self.metrics.lost(self.ran_out());
+                Err(self.lost_error())
+            }
             Ok(true) => Ok(()),
             // The lease ran out on the server before the task noticed: lost, though no renewal
             // said so.
@@ -149,6 +210,15 @@ impl<B: LockBackend> Lease<B> {
                     tracing::warn!(lock = %self.name, fence = self.fence, error = %error, "a dropped lock's release failed; its lease runs out instead");
                 }
             }
+        }
+    }
+
+    /// Why a lease that reached its margin was lost.
+    fn ran_out(&self) -> LostReason {
+        if self.renew_every.is_some() {
+            LostReason::Timeout
+        } else {
+            LostReason::Expired
         }
     }
 
@@ -186,7 +256,7 @@ impl<B: LockBackend> Lease<B> {
 pub struct LockGuard {
     name: LockName,
     fence: u64,
-    lost: CancellationToken,
+    validity: Validity,
     /// Taken by `release`; dropped with the guard otherwise, which tells the task to release.
     stop: Option<oneshot::Sender<ReleaseRequest>>,
 }
@@ -196,14 +266,21 @@ impl LockGuard {
     pub(crate) fn hold<B: LockBackend>(lease: Lease<B>) -> Self {
         let name = lease.name.clone();
         let fence = lease.fence;
-        let lost = CancellationToken::new();
+        let validity = Validity::new(lease.lost_at(lease.acquired_at));
         let (stop, stopped) = oneshot::channel();
 
-        tokio::spawn(lease.hold(lost.clone(), stopped));
+        // Reports the lock lost however the task ends, a panic or the runtime's shutdown included:
+        // nothing renews the lease after it. Made here, so it works for a task that never ran.
+        let task_ended = validity.lost.clone().drop_guard();
+        let held = lease.hold(validity.clone(), stopped);
+        tokio::spawn(async move {
+            let _task_ended = task_ended;
+            held.await;
+        });
         Self {
             name,
             fence,
-            lost,
+            validity,
             stop: Some(stop),
         }
     }
@@ -219,18 +296,23 @@ impl LockGuard {
     }
 
     /// Completes when the lease may have ended: a renewal was refused, or the backend didn't
-    /// renew it before a tenth of the TTL was left. Already complete once that happened.
+    /// renew it before a tenth of the TTL was left. Already complete once that happened, also
+    /// when the holder was paused past that point. Also completes when nothing can renew the lease
+    /// any more, because the runtime that acquired it shut down.
     pub fn lost(&self) -> WaitForCancellationFuture<'_> {
-        self.lost.cancelled()
+        self.validity.is_over();
+        self.validity.lost.cancelled()
     }
 
-    /// Whether [`lost`](Self::lost) has completed.
+    /// Whether [`lost`](Self::lost) has completed. It compares the lease with the clock, so it is
+    /// right even just after a pause; check it before a step that must not run without the lock.
     pub fn is_lost(&self) -> bool {
-        self.lost.is_cancelled()
+        self.validity.is_over()
     }
 
     /// Stops renewing and ends the lease. [`LockError::Lost`] when it was lost first, so the work
-    /// done under it may have overlapped another holder's.
+    /// done under it may have overlapped another holder's. [`LockError::Backend`] when the backend
+    /// fails or doesn't answer within 5 seconds; the lease then runs out by itself.
     pub async fn release(mut self) -> Result<(), LockError> {
         let lost = || LockError::Lost {
             name: self.name.to_string(),

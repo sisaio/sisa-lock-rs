@@ -53,6 +53,11 @@ impl LockError {
         Self::Backend(source.into())
     }
 
+    /// The backend didn't answer `operation` in time.
+    pub(crate) fn no_answer(operation: &'static str) -> Self {
+        Self::backend(format!("the backend didn't answer the {operation} in time"))
+    }
+
     pub(crate) fn invalid_settings(field: &'static str, reason: impl Into<String>) -> Self {
         Self::InvalidSettings {
             field,
