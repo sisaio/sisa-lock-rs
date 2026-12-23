@@ -29,9 +29,13 @@ its cache and its locks.
 
 Start Garnet with `--lua --lua-transaction-mode`. The scripts need `--lua`. Without
 `--lua-transaction-mode`, Garnet runs other clients' commands in between a script's own. An acquire
-still gives the lock to one holder, since a single `SET NX` decides it. But a renewal or a release
-that runs just as its lease ends can extend or delete the next holder's lock. CI runs the tests
-with `--lua` alone, the harder case.
+still gives the lock to one holder, since a single `SET NX` decides it. But each of these can change
+the next holder's lock when it runs just as its own lease ends:
+
+- A renewal, or an acquire sent again for the same owner, can extend or shorten its lease.
+- A release, or an acquire that deletes its lock because the fence failed, can delete it.
+
+CI runs the tests with `--lua` alone, the harder case.
 
 ### Eviction
 
