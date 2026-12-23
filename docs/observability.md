@@ -62,6 +62,7 @@ task, so they start new traces rather than joining the caller's.
 | warn | `lock lost: the backend refused a renewal` | `lock`, `fence` |
 | warn | `lock lost: the backend didn't renew it in time` | `lock`, `fence` |
 | warn | `lock lost: its lease ran out before a renewal` | `lock`, `fence` |
+| warn | `lock lost: a dropped lock's lease was over before its release` | `lock`, `fence` |
 | warn | `a lock renewal failed` | `lock`, `fence`, `error`; retried until the margin |
 | warn | `a dropped lock's release failed; its lease runs out instead` | `lock`, `fence`, `error` |
 

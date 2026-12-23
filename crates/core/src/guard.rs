@@ -205,11 +205,15 @@ impl<B: LockBackend> Lease<B> {
             Some(reply) => {
                 let _ = reply.send(outcome);
             }
-            None => {
-                if let Err(error) = outcome {
+            None => match outcome {
+                Ok(()) => {}
+                Err(LockError::Lost { .. }) => {
+                    tracing::warn!(lock = %self.name, fence = self.fence, "lock lost: a dropped lock's lease was over before its release");
+                }
+                Err(error) => {
                     tracing::warn!(lock = %self.name, fence = self.fence, error = %error, "a dropped lock's release failed; its lease runs out instead");
                 }
-            }
+            },
         }
     }
 
