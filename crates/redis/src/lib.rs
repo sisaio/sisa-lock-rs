@@ -7,6 +7,10 @@
 //! still runs. Each guard's fence still increases, but only when the fence key reached the
 //! replica, so when correctness depends on the lock, use a backend whose fence survives failover.
 //!
+//! The server must not evict keys (`maxmemory-policy noeviction`): any other policy can delete a
+//! held lock once the server is full, and give it to a second holder. Check it before sharing a
+//! cache's server.
+//!
 //! Each lock is two keys, which other languages can read and take part in:
 //!
 //! | Key | Value |
@@ -18,8 +22,8 @@
 //! level before it: `app:lock`'s lock `job:expire-passes` is `app:lock:job:{expire-passes}`. Only the
 //! last level is the hash tag, so key browsers show the levels as folders, and both keys share it,
 //! so the scripts run on Cluster. Nothing else is added: the namespace keeps a service's locks
-//! apart from its other keys, so name it for its locks, such as `<app>:lock`. An acquire is `SET lock owner NX PX ttl` and, only when it succeeds,
-//! `INCR fence`, in one script; renew and release compare the owner before `PEXPIRE` or `DEL`.
+//! apart from its other keys, so name it for its locks, such as `<app>:lock`. An acquire is `INCR fence` and
+//! `SET lock owner PX ttl`, unless another owner holds the lock, in one script; renew and release compare the owner before `PEXPIRE` or `DEL`.
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -152,5 +156,9 @@ impl<C: RedisConnection> LockProvider for RedisLocks<C> {
         options: &'call LockOptions,
     ) -> LockFuture<'call, LockGuard> {
         self.locks.acquire(name, options)
+    }
+
+    fn options(&self) -> LockOptions {
+        self.locks.options()
     }
 }
