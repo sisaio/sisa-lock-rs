@@ -11,7 +11,8 @@ control characters and no `{` or `}`: Redis reads braces as a hash tag, and the 
 the last level inside one. The levels, the pieces between `:`, are never empty, so a part can't
 start or end with `:` or hold `::`.
 
-Nothing is added in front of the name in a key, so the namespace is what keeps a service's locks
+The namespace isn't marked off from the name: `c` in the namespace `a:b` is the same lock as `b:c`
+in the namespace `a`. Nothing is added in front of the name in a key, so the namespace is what keeps a service's locks
 apart from its other keys. Name it for the locks, such as `<app>:lock`.
 
 ## Redis
@@ -34,7 +35,7 @@ Each step is one Lua script, so it is atomic on the server:
 
 | Step | Script | Returns |
 | --- | --- | --- |
-| Acquire | `SET lock owner NX PX ttl`; only if it set the key, `INCR fence` | The new fence, or nil when another owner holds the lock |
+| Acquire | If `GET lock` is empty or the owner, `INCR fence`, then `SET lock owner PX ttl` | The new fence, or nil when another owner holds the lock |
 | Renew | If `GET lock` is the owner, `PEXPIRE lock ttl` | 1, or 0 when the owner no longer holds it |
 | Release | If `GET lock` is the owner, `DEL lock` | 1, or 0 when the owner no longer holds it |
 

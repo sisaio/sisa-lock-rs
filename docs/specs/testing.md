@@ -36,6 +36,9 @@ The contract suite:
 | `a_dropped_guard_frees_the_lock` | A dropped guard frees the lock within a second |
 | `a_frozen_backend_reports_the_lock_lost` | A backend that stops answering makes `lost()` fire before the TTL, and a later holder gets a higher fence |
 
+The Redis provider's own tests also run holders in three processes, by starting their test binary
+again, and check on the server that never two hold the lock and that each fence is higher.
+
 ## Guarantees and limits
 
 Each test gets its own containers, so tests run in parallel. Containers are reached at their own
