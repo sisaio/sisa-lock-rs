@@ -11,6 +11,19 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt, runners::AsyncRunne
 
 use crate::server::{Server, beside, image, query, start_server, wait_for, wait_for_ping};
 
+/// Starts a Redis or Valkey node with the arguments after it. Newer Redis 8 releases refuse to
+/// start a cluster whose bus has no TLS unless this setting accepts that, and servers without the
+/// setting exit at once on it, so they start without it.
+const START_NODE: &str =
+    r#"redis-server "$@" --cluster-bus-port-protected-mode no || exec redis-server "$@""#;
+
+/// The container command that runs [`START_NODE`] with `args`.
+fn start_node(args: Vec<String>) -> Vec<String> {
+    let mut command = ["sh", "-c", START_NODE, "sh"].map(str::to_owned).to_vec();
+    command.extend(args);
+    command
+}
+
 /// A cluster of three primaries, without replicas, one container each. Tests reach the servers at
 /// their containers' own addresses, which works where Docker runs on the same Linux host, as on CI.
 ///
@@ -37,6 +50,10 @@ impl RedisCluster {
             .iter()
             .map(|arg| arg.to_string()),
         );
+
+        if server == Server::Redis {
+            args = start_node(args);
+        }
 
         let mut containers = Vec::new();
         let mut addresses = Vec::new();
@@ -77,7 +94,7 @@ impl RedisCluster {
                 ]
                 .map(str::to_owned),
             );
-            image().with_cmd(args)
+            image().with_cmd(start_node(args))
         };
 
         let (first, ip) = start_server(args(6379), 6379).await;
