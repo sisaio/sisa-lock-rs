@@ -35,7 +35,7 @@ async fn holders_in_three_processes_take_turns() {
             .await
             .unwrap()
             .unwrap();
-        assert!(status.success(), "a process saw two holders at once");
+        assert!(status.success(), "a holder process failed: {status}");
     }
 
     // Each holder added its fence while it held the lock, so they stand in the order it was held.
