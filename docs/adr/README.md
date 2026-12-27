@@ -19,3 +19,4 @@ Don't re-propose an accepted decision without new evidence.
 | [0004](0004-redis-provider-on-sisa-caching-connections.md) | The Redis provider uses the connections of sisa-caching-redis | Proposed |
 | [0005](0005-no-redlock.md) | No Redlock in the first releases | Proposed |
 | [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Proposed |
+| [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Proposed |

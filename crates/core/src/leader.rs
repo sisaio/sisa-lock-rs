@@ -59,7 +59,16 @@ where
     tokio::select! {
         biased;
         () = guard.lost() => stop.cancel(),
-        () = &mut work => return,
+        // The election may resume before the renewal task after a runtime stall.
+        completed = std::future::poll_fn(|cx| {
+            if guard.is_lost() {
+                return std::task::Poll::Ready(false);
+            }
+            work.as_mut().poll(cx).map(|()| true)
+        }) => {
+            if completed { return; }
+            stop.cancel();
+        }
     }
     tokio::select! {
         biased;
@@ -68,4 +77,29 @@ where
             tracing::warn!(lock = %guard.name(), fence = guard.fence(), "leader task ignored cancellation and was dropped");
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_election_checks_expiry_before_resuming_work() {
+    use crate::{Locks, testing::MemoryBackend};
+    use std::task::{Context, Waker};
+
+    let locks = Locks::new("app", MemoryBackend::default()).unwrap();
+    let ttl = Duration::from_secs(10);
+    let guard = locks
+        .acquire("job", &LockOptions::lease(ttl))
+        .await
+        .unwrap();
+    let mut task = |_, stop: CancellationToken| async move {
+        tokio::task::yield_now().await;
+        assert!(stop.is_cancelled());
+    };
+    let mut term = std::pin::pin!(run_term(&guard, &mut task));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(term.as_mut().poll(&mut context).is_pending());
+    // Move time without allowing the renewal task to run first.
+    let _ = std::pin::pin!(tokio::time::advance(ttl))
+        .as_mut()
+        .poll(&mut context);
+    assert!(term.as_mut().poll(&mut context).is_ready());
 }

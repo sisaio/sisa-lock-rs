@@ -22,7 +22,9 @@ locks are for efficiency ([ADR-0002](../adr/0002-redis-locks-are-for-efficiency.
 
 ## Behaviour
 
-Each call is one Lua script through redis-rs's `Script`, which sends `EVALSHA` and loads the
+Readiness sends a plain Redis `PING` with a caller-owned timeout.
+
+Each acquire, renew or release is one Lua script through redis-rs's `Script`, which sends `EVALSHA` and loads the
 script again on a server that doesn't have it cached, such as a new primary after a failover. The
 scripts and keys are in [Formats](../formats.md#redis). On a cluster each script goes to the
 primary that owns the lock's slot. A connection error is a `Backend` error; the scripts are never

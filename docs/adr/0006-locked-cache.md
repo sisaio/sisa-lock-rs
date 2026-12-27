@@ -21,7 +21,8 @@ A hit costs one read. Each waiting store polls every 50 ms. Reserve the `cache` 
 The lock suffix is the 16-digit hexadecimal SipHash-2-4 of the store's formatted key with zero
 keys. A hash collision serializes unrelated misses, but each read uses the original cache key.
 Fence keys persist. Limit this helper to a bounded set of expensive hot keys. Avoid recursive
-loads of the same key. An outage can cause duplicate loads, so loaders must tolerate retries.
+loads of the same key. A caller that cannot obtain a lease because of an outage returns
+its result directly and leaves shared cache contents unchanged. An outage can cause duplicate loads, so loaders must tolerate retries.
 
 ## Alternatives considered
 

@@ -44,6 +44,10 @@ TTLs are whole milliseconds, at least 1. An owner token is new for each acquire;
 another language should make its own from 128 random bits and never reuse one. The fence key never
 expires, so fences keep increasing across holders; deleting it restarts them at 1.
 
+Cache fills reserve `cache:` within the lock namespace. Hash the formatted store key's UTF-8
+bytes with SipHash-2-4 and zero keys. Append the result as 16 lowercase hexadecimal digits
+to that prefix before applying the Redis key rules above. See [ADR 0006](adr/0006-locked-cache.md).
+
 ## PostgreSQL
 
 The [migration](../crates/postgres/migrations/202612270001_leases.sql) creates

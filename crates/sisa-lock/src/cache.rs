@@ -48,9 +48,9 @@ pub trait LockedCache: CacheStore {
                     Some(None) => {}
                 }
                 match timeout(IO, locks.try_acquire(&name, &lease)).await {
-                    Ok(Ok(Some(guard))) => break Some(guard),
+                    Ok(Ok(Some(guard))) => break guard,
                     Ok(Ok(None)) => sleep(Duration::from_millis(50)).await,
-                    _ => break None,
+                    _ => return load().await,
                 }
             };
             if let Some(Some(value)) = read().await {
@@ -58,7 +58,7 @@ pub trait LockedCache: CacheStore {
             }
             let result = load().await;
             if let Ok(value) = &result
-                && guard.as_ref().is_none_or(|held| !held.is_lost())
+                && !guard.is_lost()
             {
                 let _ = timeout(
                     IO,
