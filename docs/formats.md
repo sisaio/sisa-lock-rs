@@ -48,6 +48,11 @@ Cache fills reserve `cache:` within the lock namespace. Hash the formatted store
 bytes with SipHash-2-4 and zero keys. Append the result as 16 lowercase hexadecimal digits
 to that prefix before applying the Redis key rules above. See [ADR 0006](adr/0006-locked-cache.md).
 
+On a confirmed miss, the cache server checks absence and writes a sisa-caching-redis
+0.4 hash in one Lua script. The key is the formatted store key. The fields are `value`
+(JSON), `created_at` (Unix milliseconds) and `ttl_ms` (positive milliseconds rounded up).
+The script applies `PEXPIRE` with that TTL. An existing key retains its value and expiry.
+
 ## PostgreSQL
 
 The [migration](../crates/postgres/migrations/202612270001_leases.sql) creates

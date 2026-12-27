@@ -82,8 +82,10 @@ Cluster, Sentinel or a connection the service already has, build the provider wi
   `HealthRegistry::builder().check("locks", check).tags([READY])`. A backend outage should drain
   lock-dependent traffic. Restarting healthy processes cannot restore the database, so leave
   this check off the liveness probe.
-- With `cache`, import `LockedCache` and call
-  `store.get_or_compute_locked(key, ttl, &redis_locks, load).await`. Share the store locally
+- With `cache`, construct `LockedCache::new("billing", cache_connection)?` and call
+  `cache.get_or_compute_locked(key, ttl, &redis_locks, load).await`. Use `cache.store()`
+  for ordinary reads and invalidation. The cache server must support atomic Lua scripts.
+  Failed lookups bypass publication. A late fill preserves an existing entry. Share the wrapper locally
   and use the same cache and lock namespace across instances. The renewable lease lasts three
   seconds. Each Redis operation has a 250 ms budget. A failed lookup or lock call allows duplicate
   loads. Use a bounded set of hot keys because each lock leaves a persistent fence.

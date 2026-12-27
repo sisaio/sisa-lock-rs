@@ -10,10 +10,14 @@ provider already uses the connections from sisa-caching-redis.
 
 ## Decision
 
-Expose the `LockedCache` extension trait on `CacheStore` through the facade's optional
-`cache` feature. Read the cache before taking the local per-key lock. While contended,
+Expose `LockedCache` as a wrapper around `RedisCacheStore` through the optional
+`cache` feature. Construct both the store and conditional writer from one cache
+connection. The lock service can use a separate connection or database. Read the cache before taking the local per-key lock. While contended,
 check the cache between lease attempts and recheck after acquiring. Keep the lease through
 the cache write. Release on errors and cancellation by dropping the guard.
+Only a successful miss permits publication. A single-key Lua script checks absence
+and creates the entry atomically, preserving a newer fill after a lease handoff.
+If the newer entry has already expired or been invalidated, this check cannot detect it.
 
 ## Consequences
 
@@ -25,6 +29,9 @@ loads of the same key. A caller that cannot obtain a lease because of an outage 
 its result directly and leaves shared cache contents unchanged. An outage can cause duplicate loads, so loaders must tolerate retries.
 
 ## Alternatives considered
+
+The generic `CacheStore::set` replaces entries. A separate read before that write leaves
+a race with a newer fill. Revisit the wrapper if the store adds a conditional insert.
 
 Placing this in sisa-caching-redis would introduce a dependency cycle. A separate integration
 crate would require consumers to coordinate an additional package for one extension method.

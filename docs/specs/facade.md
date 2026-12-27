@@ -16,7 +16,7 @@ logic of its own.
 | `tls-rustls` | `rediss://` URLs through rustls; turns on `redis` |
 | `tls-native-tls` | `rediss://` URLs through the system's TLS library; turns on `redis` |
 | `postgres` | `PgLeaseLocks` and the [PostgreSQL module](postgres.md) |
-| `cache` | `LockedCache` for shared cache fills on Redis |
+| `cache` | `LockedCache::new(name, connection)` wraps a Redis cache store with conditional fills |
 | `health` | `LockReadiness` for the readiness probe |
 
 No feature is on by default.

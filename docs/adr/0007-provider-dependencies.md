@@ -17,7 +17,8 @@ five-field schedules and `jiff` for UTC timestamps. Both support the workspace c
 Use `siphasher` for explicit SipHash-2-4 keys and rounds in PostgreSQL and cache lock names.
 
 Gate the facade's direct Tokio dependency on `cache` or `health` for deadlines and polling.
-The cache extension uses `sisa-caching-core` for the store's existing local key lock.
+The cache wrapper uses `sisa-caching-core` for the existing local key lock and
+`serde_json` for the Redis store's value encoding during conditional writes.
 Use `sisa-health-checks-core` for the health registry contract.
 
 ## Consequences
