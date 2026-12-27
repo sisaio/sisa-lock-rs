@@ -592,7 +592,8 @@ mod tests {
             .as_mut()
             .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
         assert!(matches!(guard.release().await, Err(LockError::Lost { .. })));
-        assert_eq!(backend.switches.releases.load(Ordering::Relaxed), 0);
+        assert_eq!(backend.switches.releases.load(Ordering::Relaxed), 1);
+        assert!(!backend.is_held("app:job"));
     }
 
     #[tokio::test(start_paused = true)]

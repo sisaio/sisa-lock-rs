@@ -38,6 +38,13 @@ it doesn't turn on.
 
 ## Guarantees and limits
 
+Changing providers requires a [coordinated cutover](../../crates/sisa-lock/README.md#switching-providers-for-an-existing-workload).
+Two providers never coordinate ownership or fence history automatically.
+
+Cache fallback releases the local key lock before calling the loader. A failed publication
+logs the cache name and returns the loaded value. The cache server must support atomic
+scripts and the [cache commands](../formats.md#redis).
+
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). The
 redis-rs and sisa-caching-redis types that reach the API through the re-exports are part of the
 public API: a release of either that breaks its own API is breaking here too.

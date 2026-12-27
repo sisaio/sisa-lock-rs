@@ -19,6 +19,7 @@ Use `siphasher` for explicit SipHash-2-4 keys and rounds in PostgreSQL and cache
 Gate the facade's direct Tokio dependency on `cache` or `health` for deadlines and polling.
 The cache wrapper uses `sisa-caching-core` for the existing local key lock and
 `serde_json` for the Redis store's value encoding during conditional writes.
+The `cache` feature enables workspace `tracing` to report publication failures without values.
 Use `sisa-health-checks-core` for the health registry contract.
 
 ## Consequences
