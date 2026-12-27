@@ -2879,6 +2879,7 @@ dependencies = [
  "sisa-lock-redis",
  "sisa-lock-testing",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

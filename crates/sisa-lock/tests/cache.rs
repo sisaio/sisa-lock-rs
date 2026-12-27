@@ -79,6 +79,7 @@ async fn fallback_cannot_replace_a_newer_fill() {
     server.pause().await;
     let result = store
         .get_or_compute_locked("key", TTL, &locks, || async {
+            assert!(store.store().locker().try_lock("key").is_some());
             server.unpause().await;
             store.store().set("key", 2, None).await.unwrap();
             Ok::<_, ()>(1)
@@ -103,4 +104,40 @@ async fn delayed_publication_preserves_an_intervening_fill() {
         .await;
     assert_eq!(loaded, Ok(1));
     assert_eq!(cache.store().get::<i32>("key").await.unwrap(), Some(2));
+}
+
+#[tokio::test]
+async fn denied_expiry_leaves_no_permanent_cache_entry() {
+    use sisa_caching_core::CacheStore;
+    use sisa_lock::redis;
+
+    // Only change permissions on a disposable Redis container owned by this test.
+    if std::env::var_os("REDIS_URL").is_some()
+        || std::env::var("REDIS_IMAGE").is_ok_and(|image| !image.starts_with("redis:"))
+    {
+        return;
+    }
+    let server = Redis::start().await;
+    let locks = RedisLocks::new("locks", server.connection().await).unwrap();
+    let mut connection = server.connection().await;
+    let cache = LockedCache::new("app", connection.clone()).unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg("default")
+        .arg("-pexpire")
+        .query_async::<()>(&mut connection)
+        .await
+        .unwrap();
+    let result = cache
+        .get_or_compute_locked("key", TTL, &locks, || async { Ok::<_, ()>(42) })
+        .await;
+    assert_eq!(result, Ok(42));
+    let key = cache.store().name().format_key("key");
+    assert!(
+        !redis::cmd("EXISTS")
+            .arg(key)
+            .query_async::<bool>(&mut connection)
+            .await
+            .unwrap()
+    );
 }

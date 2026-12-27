@@ -22,6 +22,23 @@ Use `PgLeaseLocks::new("billing", pool.clone())?` to reuse a pool, or set
 sqlx 0.8 TLS feature in the service. A failover preserves fences only if the promoted replica
 has the committed sequence and data.
 
+## Switching providers for an existing workload
+
+Redis and PostgreSQL grant leases independently. The schema migration creates an empty
+table and a fresh sequence. It transfers neither live leases nor fence history.
+A rolling switch or partial rollback can give two workers the same logical lock.
+
+1. Stop new acquisitions on the source, drain all workers and outstanding writes, and
+   prevent old workers from restarting. Wait out leases after the last possible renewal.
+2. With all destination issuers also stopped, determine the highest fence issued or
+   accepted for every affected resource. For PostgreSQL, advance the shared sequence so
+   its next value exceeds all those fences and its existing high-water mark. Never reset
+   it backwards. For a return to Redis, preserve that ordering for each fence key.
+3. Verify the destination fences against the protected resource before resuming workers
+   on that provider alone. Repeat the procedure for rollback. If the history is uncertain,
+   use a new epoch enforced by the resource that rejects all prior writers, or keep the
+   existing provider.
+
 ## Efficiency or correctness
 
 A lock with a TTL alone is safe for efficiency only. A holder can be paused past its lease, by a

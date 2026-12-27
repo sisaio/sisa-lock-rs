@@ -5,7 +5,9 @@ use std::{
 };
 
 use siphasher::sip::SipHasher24;
-use sisa_caching_core::{CacheOptions, CacheStore, CacheValue, cache::CacheError, clock::Clock};
+use sisa_caching_core::{
+    CacheOptions, CacheStore, CacheValue, cache::CacheError, clock::Clock, locker::KeyGuard,
+};
 use tokio::time::{sleep, timeout};
 
 use crate::{
@@ -22,8 +24,18 @@ const FILL: &str = r"
 if redis.call('EXISTS', KEYS[1]) ~= 0 then
   return 0
 end
+-- Redis does not roll back earlier script writes on command errors.
+-- Check permissions before writing on servers that support the ACL API.
+if redis.acl_check_cmd and not redis.acl_check_cmd('PEXPIRE', KEYS[1], ARGV[3]) then
+  return redis.error_reply('cache expiry denied')
+end
 redis.call('HSET', KEYS[1], 'value', ARGV[1], 'created_at', ARGV[2], 'ttl_ms', ARGV[3])
-return redis.call('PEXPIRE', KEYS[1], ARGV[3])
+local expiry = redis.pcall('PEXPIRE', KEYS[1], ARGV[3])
+if expiry ~= 1 then
+  redis.call('DEL', KEYS[1])
+  return redis.error_reply('cache expiry failed')
+end
+return 1
 ";
 
 /// Shared Redis cache with local and cross-process load coalescing.
@@ -71,6 +83,7 @@ impl<C: RedisConnection> LockedCache<C> {
             return;
         }
         let Ok(encoded) = serde_json::to_vec(value) else {
+            tracing::warn!(cache = %self.store.name(), "cache serialization failed");
             return;
         };
         let created = self
@@ -86,7 +99,13 @@ impl<C: RedisConnection> LockedCache<C> {
             .arg(created.as_millis() as u64)
             .arg(ttl.as_nanos().div_ceil(1_000_000) as u64);
         if !guard.is_lost() {
-            let _ = timeout(IO, command.invoke_async::<bool>(&mut connection)).await;
+            match timeout(IO, command.invoke_async::<bool>(&mut connection)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(cache = %self.store.name(), kind = ?error.kind(), "cache publication failed")
+                }
+                Err(_) => tracing::warn!(cache = %self.store.name(), "cache publication timed out"),
+            }
         }
     }
 
@@ -112,7 +131,7 @@ impl<C: RedisConnection> LockedCache<C> {
             Err(()) => return load().await,
             Ok(None) => {}
         }
-        let _local = self.store.locker().lock(key).await;
+        let local = self.store.locker().lock(key).await;
         let mut hash = SipHasher24::new();
         hash.write(self.store.name().format_key(key).as_bytes());
         let name = format!("cache:{:016x}", hash.finish());
@@ -120,22 +139,29 @@ impl<C: RedisConnection> LockedCache<C> {
         let guard = loop {
             match self.read(key).await {
                 Ok(Some(value)) => return Ok(value),
-                Err(()) => return load().await,
+                Err(()) => {
+                    drop(local);
+                    return load().await;
+                }
                 Ok(None) => {}
             }
             match timeout(IO, locks.try_acquire(&name, &lease)).await {
                 Ok(Ok(Some(guard))) => break guard,
                 Ok(Ok(None)) => sleep(Duration::from_millis(50)).await,
-                _ => return load().await,
+                _ => {
+                    drop(local);
+                    return load().await;
+                }
             }
         };
-        self.load_under_lease(key, ttl, guard, load).await
+        self.load_under_lease(key, ttl, local, guard, load).await
     }
 
     async fn load_under_lease<V: CacheValue, E, Fut: Future<Output = Result<V, E>>>(
         &self,
         key: &str,
         ttl: Duration,
+        local: KeyGuard<'_>,
         guard: LockGuard,
         load: impl FnOnce() -> Fut,
     ) -> Result<V, E> {
@@ -143,6 +169,7 @@ impl<C: RedisConnection> LockedCache<C> {
             Ok(Some(value)) => Ok(value),
             Err(()) => {
                 drop(guard);
+                drop(local);
                 load().await
             }
             Ok(None) => {
@@ -167,8 +194,10 @@ async fn failed_recheck_bypasses_publication_even_if_the_store_recovers() {
         .set("key", String::from("different type"), None)
         .await
         .unwrap();
+    let local = cache.store().locker().lock("key").await;
     let result = cache
-        .load_under_lease("key", Duration::from_secs(60), guard, || async {
+        .load_under_lease("key", Duration::from_secs(60), local, guard, || async {
+            assert!(cache.store().locker().try_lock("key").is_some());
             cache.store().remove("key").await.unwrap();
             Ok::<_, ()>(42)
         })

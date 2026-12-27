@@ -52,6 +52,8 @@ On a confirmed miss, the cache server checks absence and writes a sisa-caching-r
 0.4 hash in one Lua script. The key is the formatted store key. The fields are `value`
 (JSON), `created_at` (Unix milliseconds) and `ttl_ms` (positive milliseconds rounded up).
 The script applies `PEXPIRE` with that TTL. An existing key retains its value and expiry.
+Grant the script `EXISTS`, `HSET`, `PEXPIRE` and `DEL`. It checks expiry permission when
+the Redis ACL API is available and deletes a newly written hash if applying expiry fails.
 
 ## PostgreSQL
 
