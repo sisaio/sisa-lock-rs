@@ -24,13 +24,13 @@ if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
   redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 local fence = redis.pcall('INCR', KEYS[2])
+-- Lua numbers round integers above 2^53. Return the exact decimal bytes.
+if type(fence) == 'number' and fence >= 9007199254740992 then
+  fence = redis.pcall('GET', KEYS[2])
+end
+-- An ACL can allow INCR but deny GET. Undo either failure immediately.
 if type(fence) == 'table' then
   redis.call('DEL', KEYS[1])
-  return fence
-end
--- Lua numbers round integers above 2^53. Return the exact decimal bytes.
-if fence >= 9007199254740992 then
-  return redis.call('GET', KEYS[2])
 end
 return fence
 ";

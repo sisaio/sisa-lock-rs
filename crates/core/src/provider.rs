@@ -597,6 +597,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn overdue_release_preserves_cleanup_timeout() {
+        let (locks, backend) = locks();
+        backend
+            .switches
+            .release_hangs
+            .store(true, Ordering::Relaxed);
+        let guard = locks
+            .acquire("job", &options().without_renewal())
+            .await
+            .unwrap();
+        let mut advance = std::pin::pin!(tokio::time::advance(TTL * 9 / 10));
+        let _ = advance
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        assert!(matches!(guard.release().await, Err(LockError::Backend(_))));
+        assert_eq!(backend.switches.releases.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_holder_paused_past_its_lease_sees_the_lock_lost_at_once() {
         let (locks, _) = locks();
         let guard = locks.try_acquire("job", &options()).await.unwrap().unwrap();

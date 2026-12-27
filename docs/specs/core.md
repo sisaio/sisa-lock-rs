@@ -73,7 +73,8 @@ more to the backend: another holder may have the lock by then. `release` then re
 
 **Release.** `release` asks the task to release and waits up to 5 seconds for the backend's answer.
 When a queued release wins the race with the deadline timer after a stall, the task still
-attempts owner-checked cleanup and reports `Lost` regardless of the cleanup result.
+attempts owner-checked cleanup. A reply reports `Lost` even when the lease was deleted.
+A backend error or timeout returns `Backend` because cleanup could not be confirmed.
 It doesn't wait for a renewal in flight. Dropping the guard does the same without waiting, and logs
 a failure. Lease timers run on Tokio's clock.
 

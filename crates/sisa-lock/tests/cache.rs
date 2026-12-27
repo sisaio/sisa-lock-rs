@@ -56,7 +56,7 @@ async fn failure_releases_and_outage_bypasses() {
     for key in ["cold", "other"] {
         let value = tokio::time::timeout(
             Duration::from_secs(1),
-            store.get_or_compute_locked(key, TTL, &locks, || async { Ok::<_, ()>(42) }),
+            store.get_or_compute_locked(key, TTL, &locks, async || Ok::<_, ()>(42)),
         )
         .await
         .unwrap();
@@ -129,7 +129,7 @@ async fn denied_expiry_leaves_no_permanent_cache_entry() {
         .await
         .unwrap();
     let result = cache
-        .get_or_compute_locked("key", TTL, &locks, || async { Ok::<_, ()>(42) })
+        .get_or_compute_locked("key", TTL, &locks, async || Ok::<_, ()>(42))
         .await;
     assert_eq!(result, Ok(42));
     let key = cache.store().name().format_key("key");

@@ -50,6 +50,9 @@ When correctness depends on the lock, pass the guard's fence to every write it p
 the resource reject a fence lower than the highest it has seen. On Redis, the fence itself can go
 backwards after a failover, so use a backend whose fence survives failover for those locks.
 
+When upgrading Redis locks, allow `GET` on the fence key as well as the lease key.
+The acquire script uses it to return exact fence values from 2^53 onward.
+
 Run Redis locks on a server with `maxmemory-policy noeviction`: any other policy, as caches often
 have, can delete a held lock when the server is full.
 
