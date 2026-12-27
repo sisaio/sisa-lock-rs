@@ -11,8 +11,8 @@ creates its instruments when it is built, from the meter provider installed at t
 
 ## Metrics
 
-All under the meter `sisa-lock`, each with a `provider` attribute (`redis` or `postgres`) and a `namespace`
-attribute with the provider's namespace.
+The meter is `sisa-lock`. Provider metrics carry `provider` (`redis` or `postgres`) and
+`namespace`. The table-wide cleanup counter carries neither attribute.
 
 | Metric | Type | Attributes | What it counts |
 | --- | --- | --- | --- |

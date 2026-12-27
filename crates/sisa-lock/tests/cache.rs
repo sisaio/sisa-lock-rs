@@ -67,3 +67,23 @@ async fn failure_releases_and_outage_bypasses() {
     }
     server.unpause().await;
 }
+
+#[tokio::test]
+async fn fallback_cannot_replace_a_newer_fill() {
+    use sisa_caching_core::CacheStore;
+
+    let cache = Redis::start().await;
+    let server = Redis::start().await;
+    let store = RedisCacheStore::new("app", cache.connection().await).unwrap();
+    let locks = RedisLocks::new("app", server.connection().await).unwrap();
+    server.pause().await;
+    let result = store
+        .get_or_compute_locked("key", TTL, &locks, || async {
+            server.unpause().await;
+            store.set("key", 2, None).await.unwrap();
+            Ok::<_, ()>(1)
+        })
+        .await;
+    assert_eq!(result, Ok(1));
+    assert_eq!(store.get::<i32>("key").await.unwrap(), Some(2));
+}

@@ -14,6 +14,8 @@ metrics and spans. A backend crate implements three owner-checked calls on its s
 | Item | For |
 | --- | --- |
 | `LockProvider` | `try_acquire(name, &options)` and `acquire(name, &options)`, and `options()`, what the settings give; object-safe and sealed; code takes `&dyn LockProvider` |
+| `LockProvider::ping()` | Check backend connectivity without taking a lease |
+| `run_as_leader`, `CancellationToken` | Run work with a fence and cancellation token for each term |
 | `LockGuard` | A held lock: `name()`, `fence()`, `lost()`, `is_lost()`, `release()`; dropping it releases in the background |
 | `LockOptions` | One acquire: `ttl`, `wait`, `renew`, `renew_every`; `lease(ttl)`, `with_wait`, `without_renewal` |
 | `LockSettings`, `AcquireSettings`, `ProviderKind` | The `[lock]` config section, with serde and `deny_unknown_fields` |
@@ -27,6 +29,7 @@ Hidden, for the backend crates only: `backend::{LockBackend, Owner}` and `sealed
 ```rust
 pub trait LockBackend: Send + Sync + 'static {
     const PROVIDER: &'static str;
+    fn ping(&self) -> impl Future<Output = Result<(), LockError>> + Send;
     fn acquire(&self, name: &LockName, owner: &Owner, ttl: Duration) -> impl Future<Output = Result<Option<u64>, LockError>> + Send;
     fn renew(&self, name: &LockName, owner: &Owner, ttl: Duration) -> impl Future<Output = Result<bool, LockError>> + Send;
     fn release(&self, name: &LockName, owner: &Owner) -> impl Future<Output = Result<bool, LockError>> + Send;
@@ -34,6 +37,15 @@ pub trait LockBackend: Send + Sync + 'static {
 ```
 
 ## Behaviour
+
+The caller sets the timeout for `ping`. A backend that inherits the default implementation
+returns a backend error indicating that readiness is unsupported.
+
+`run_as_leader` retries on contention, backend failures and task completion. Before polling
+work it checks the lease deadline. On loss it cancels the term token, gives work one poll
+to observe cancellation, then drops pending work. Dropping the election future stops retries
+and drops the current task and guard. Fence every protected write, including work that may
+outlive its task.
 
 **Settings.** `default_ttl_ms` 30 000, `renew_every_ms` none (a third of the TTL),
 `acquire.wait_ms` 0 (try once), `acquire.poll_ms` 200. `check` refuses a zero TTL or poll, any
