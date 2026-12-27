@@ -15,7 +15,9 @@ logic of its own.
 | `redis` | `RedisLocks`, the [Redis provider](redis.md), and the `redis` and `sisa_caching_redis` crates it is built on |
 | `tls-rustls` | `rediss://` URLs through rustls; turns on `redis` |
 | `tls-native-tls` | `rediss://` URLs through the system's TLS library; turns on `redis` |
-| `postgres` | Planned for 0.3.0 |
+| `postgres` | `PgLeaseLocks` and the [PostgreSQL module](postgres.md) |
+| `cache` | `LockedCache` for shared cache fills on Redis |
+| `health` | `LockReadiness` for the readiness probe |
 
 No feature is on by default.
 

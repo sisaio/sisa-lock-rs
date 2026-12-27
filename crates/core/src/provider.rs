@@ -48,6 +48,9 @@ pub trait LockProvider: Sealed + fmt::Debug + Send + Sync + 'static {
     /// The options the provider's settings give: their TTL, wait and renewal. Pass them, or a
     /// changed copy, to an acquire; [`LockOptions::lease`] doesn't read the settings.
     fn options(&self) -> LockOptions;
+
+    /// Probe the backend without changing lock state. The caller sets the timeout.
+    fn ping(&self) -> LockFuture<'_, ()>;
 }
 
 /// How long to wait before each try of an [`Unanswered`] release: the acquire can still be on its
@@ -61,12 +64,13 @@ const UNDO_DELAYS: [Duration; 3] = [
 /// An acquire that was sent, until its answer is known. Dropped before that, because the caller
 /// gave up or the call failed, it releases the lock in the background: the server may have given
 /// it to an owner that no guard stands for.
-struct Unanswered<B: LockBackend> {
+// Borrow on the normal path. Only a cancelled call needs owned copies for a spawned task.
+struct Unanswered<'a, B: LockBackend> {
     /// `None` once the answer is known.
-    call: Option<(Arc<B>, LockName, Owner)>,
+    call: Option<(&'a Arc<B>, &'a LockName, &'a Owner)>,
 }
 
-impl<B: LockBackend> Unanswered<B> {
+impl<B: LockBackend> Unanswered<'_, B> {
     /// The answer is known: nothing to undo.
     fn answered(mut self) {
         self.call = None;
@@ -74,13 +78,14 @@ impl<B: LockBackend> Unanswered<B> {
 }
 
 // Undoes the acquire, on the runtime it was called on.
-impl<B: LockBackend> Drop for Unanswered<B> {
+impl<B: LockBackend> Drop for Unanswered<'_, B> {
     fn drop(&mut self) {
         let (Some((backend, name, owner)), Ok(runtime)) = (self.call.take(), Handle::try_current())
         else {
             return;
         };
 
+        let (backend, name, owner) = (Arc::clone(backend), name.clone(), owner.clone());
         runtime.spawn(async move {
             for delay in UNDO_DELAYS {
                 sleep(delay).await;
@@ -166,7 +171,7 @@ impl<B: LockBackend> Locks<B> {
         // An answer after this comes too late: the guard would report the lock lost at once.
         let answer_by = acquired_at + CALL_TIMEOUT.min(options.ttl - options.margin());
         let unanswered = Unanswered {
-            call: Some((Arc::clone(&self.backend), name.clone(), owner.clone())),
+            call: Some((&self.backend, name, &owner)),
         };
         let span = tracing::debug_span!("lock try", lock = %name, fence = field::Empty);
         let acquired = timeout_at(
@@ -177,6 +182,11 @@ impl<B: LockBackend> Locks<B> {
         )
         .await;
         let fence = match acquired.unwrap_or_else(|_elapsed| Err(LockError::no_answer("acquire"))) {
+            // Tokio polls the inner future first, even after a runtime stall.
+            Ok(Some(_)) if Instant::now() >= answer_by => {
+                self.metrics.error(Operation::Acquire);
+                return Err(LockError::no_answer("acquire"));
+            }
             Ok(Some(fence)) => fence,
             Ok(None) => {
                 unanswered.answered();
@@ -320,6 +330,10 @@ impl<B: LockBackend> LockProvider for Locks<B> {
         Box::pin(self.acquire_checked(name, options))
     }
 
+    fn ping(&self) -> LockFuture<'_, ()> {
+        Box::pin(self.backend.ping())
+    }
+
     fn options(&self) -> LockOptions {
         self.settings.options()
     }
@@ -335,6 +349,21 @@ mod tests {
     use crate::testing::MemoryBackend;
 
     const TTL: Duration = Duration::from_secs(30);
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_ready_after_the_deadline_never_returns_a_guard() {
+        let (locks, backend) = locks();
+        backend.switches.acquire_late.store(true, Ordering::Relaxed);
+        let options = options();
+        let mut pending = locks.try_acquire("job", &options);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("expected a delayed reply"),
+            () = tokio::task::yield_now() => {}
+        }
+        tokio::time::advance(TTL).await;
+        assert!(matches!(pending.await, Err(LockError::Backend(_))));
+    }
 
     fn locks() -> (Locks<MemoryBackend>, MemoryBackend) {
         let backend = MemoryBackend::default();
@@ -549,6 +578,21 @@ mod tests {
         assert_eq!(started.elapsed(), CALL_TIMEOUT);
         pass(Duration::from_millis(1)).await;
         assert!(!backend.is_held("app:job"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn release_after_the_margin_cannot_report_success() {
+        let (locks, backend) = locks();
+        let guard = locks
+            .acquire("job", &options().without_renewal())
+            .await
+            .unwrap();
+        let mut advance = std::pin::pin!(tokio::time::advance(TTL * 9 / 10));
+        let _ = advance
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        assert!(matches!(guard.release().await, Err(LockError::Lost { .. })));
+        assert_eq!(backend.switches.releases.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test(start_paused = true)]

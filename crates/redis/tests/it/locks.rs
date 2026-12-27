@@ -275,3 +275,16 @@ async fn acquire_waits_for_the_holder_to_let_go() {
     assert!(next.fence() > 1);
     next.release().await.unwrap();
 }
+
+#[tokio::test]
+async fn fences_remain_exact_above_lua_integer_precision() {
+    let redis = Redis::start().await;
+    let locks = locks(&redis).await;
+    let mut conn = locks.backend().connection();
+    let key = fence_key(&format!("{}:job", locks.namespace()));
+    let start = 1_u64 << 53;
+    let (): () = conn.set(key, start).await.unwrap();
+    let guard = locks.acquire("job", &locks.options()).await.unwrap();
+    assert_eq!(guard.fence(), start + 1);
+    guard.release().await.unwrap();
+}

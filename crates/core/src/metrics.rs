@@ -9,6 +9,8 @@
 //! | `sisa.lock.not_acquired` | counter | `try_acquire` calls that found the lock held, and `acquire` calls that waited it out without taking it |
 //! | `sisa.lock.wait.duration` | histogram, seconds | How long each `acquire` waited, with `outcome` `acquired`, `not_acquired` or `error` |
 //! | `sisa.lock.lost` | counter | Leases reported lost before their release, with `reason`: `refused` when the backend no longer had the holder, `timeout` when it didn't answer before a tenth of the TTL was left, or `expired` for a lease without renewal |
+//! | `sisa.lock.leader.handovers` | counter | Leadership terms ended, including caller cancellation |
+//! | `sisa.lock.leader.duration` | histogram, seconds | Time spent leading per term |
 //! | `sisa.lock.errors` | counter | Backend calls that failed, with `operation` `acquire`, `renew` or `release` |
 //!
 //! Every metric has a `provider` attribute, such as `redis`, and a `namespace` attribute with
@@ -88,6 +90,8 @@ pub(crate) struct Metrics {
     wait: Histogram<f64>,
     lost: Counter<u64>,
     errors: Counter<u64>,
+    handovers: Counter<u64>,
+    leadership: Histogram<f64>,
 }
 
 impl Metrics {
@@ -102,6 +106,11 @@ impl Metrics {
                 KeyValue::new("provider", provider),
                 KeyValue::new("namespace", namespace.to_owned()),
             ],
+            handovers: meter.u64_counter("sisa.lock.leader.handovers").build(),
+            leadership: meter
+                .f64_histogram("sisa.lock.leader.duration")
+                .with_unit("s")
+                .build(),
             acquired: meter
                 .u64_counter("sisa.lock.acquired")
                 .with_description("Acquires that took the lock")
@@ -126,6 +135,12 @@ impl Metrics {
                 .with_description("Backend calls that failed")
                 .build(),
         }
+    }
+
+    pub(crate) fn end_term(&self, duration: Duration) {
+        self.handovers.add(1, &self.attributes);
+        self.leadership
+            .record(duration.as_secs_f64(), &self.attributes);
     }
 
     pub(crate) fn acquired(&self) {
@@ -352,6 +367,28 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ignored_cancellation_ends_the_term_and_records_the_handover() {
+        let written = Written::install();
+        let recorded = Recorded::new();
+        let (locks, _backend) = recorded.locks();
+        let options = options().without_renewal();
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let leader = tokio::spawn(async move {
+            crate::run_as_leader(&locks, "singleton", &options, |fence, _stop| {
+                sender.send(fence).unwrap();
+                std::future::pending()
+            })
+            .await
+        });
+        let first = events.recv().await.unwrap();
+        assert!(events.recv().await.unwrap() > first);
+        assert!(written.text().contains("leader task ignored cancellation"));
+        assert_eq!(recorded.value("sisa.lock.leader.handovers", &[]), 1);
+        assert_eq!(recorded.value("sisa.lock.leader.duration", &[]), 1);
+        leader.abort();
     }
 
     /// Everything the global subscriber writes, spans and their fields included, from every test

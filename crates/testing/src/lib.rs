@@ -22,6 +22,7 @@
 
 mod cluster;
 pub mod contract;
+pub mod postgres;
 mod proxy;
 mod sentinel;
 mod server;
@@ -44,4 +45,14 @@ pub async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
 
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+async fn wait_for_port(port: u16) {
+    // The container can be listening before Docker publishes its port on macOS.
+    crate::eventually("container port published", async || {
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+    })
+    .await;
 }

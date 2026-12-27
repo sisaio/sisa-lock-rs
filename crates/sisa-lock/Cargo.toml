@@ -1,6 +1,6 @@
 [package]
 name = "sisa-lock"
-description = "Distributed locks for Rust services on a Redis-family server, with leases, renewal and fencing tokens"
+description = "Distributed locks for Rust services on Redis or PostgreSQL, with leases, renewal and fencing tokens"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
+exclude = ["tests/"]
 keywords = ["lock", "distributed-lock", "redis", "valkey", "fencing"]
 categories = ["concurrency", "database", "asynchronous"]
 
@@ -17,7 +18,10 @@ workspace = true
 [features]
 # No default: a service names the backend it uses.
 default = []
-# Locks on a Redis-family server: Redis, Valkey, Dragonfly or Garnet.
+postgres = ["dep:sisa-lock-postgres"]
+health = ["dep:sisa-health-checks-core"]
+cache = ["redis", "dep:sisa-caching-core", "dep:siphasher"]
+# Locks on Redis or PostgreSQL: Redis, Valkey, Dragonfly or Garnet.
 redis = ["dep:sisa-lock-redis"]
 # `rediss://` URLs, through rustls.
 tls-rustls = ["redis", "sisa-lock-redis/tls-rustls"]
@@ -25,11 +29,17 @@ tls-rustls = ["redis", "sisa-lock-redis/tls-rustls"]
 tls-native-tls = ["redis", "sisa-lock-redis/tls-native-tls"]
 
 [dependencies]
+siphasher = { version = "1", optional = true }
+sisa-lock-postgres = { path = "../postgres", version = "0.0.0", optional = true }
+sisa-health-checks-core = { version = "0.0.1", optional = true }
+sisa-caching-core = { version = "0.4.0", optional = true }
+tokio.workspace = true
 # One crate per part; this one re-exports them and builds the provider the settings name.
 sisa-lock-core = { workspace = true }
 sisa-lock-redis = { workspace = true, optional = true }
 
 [dev-dependencies]
+sisa-lock-testing.workspace = true
 serde_json = { workspace = true }
 tokio = { workspace = true }
 

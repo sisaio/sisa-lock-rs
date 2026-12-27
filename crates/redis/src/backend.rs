@@ -26,6 +26,11 @@ end
 local fence = redis.pcall('INCR', KEYS[2])
 if type(fence) == 'table' then
   redis.call('DEL', KEYS[1])
+  return fence
+end
+-- Lua numbers round integers above 2^53. Return the exact decimal bytes.
+if fence >= 9007199254740992 then
+  return redis.call('GET', KEYS[2])
 end
 return fence
 ";
@@ -58,13 +63,15 @@ pub(crate) fn lock_key(name: &str) -> String {
 
 /// The key that holds the lock's last fence, which never expires: the lock key and `:fence`.
 /// The shared hash tag puts it in the lock key's slot, so one script can touch both on a cluster.
-pub(crate) fn fence_key(name: &str) -> String {
-    format!("{}:fence", lock_key(name))
+fn fence_key(key: &str) -> String {
+    format!("{key}:fence")
 }
 
 /// A TTL in whole milliseconds, at least 1, as `PX` and `PEXPIRE` take it.
 fn millis(ttl: Duration) -> u64 {
-    u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1)
+    u64::try_from(ttl.as_nanos().div_ceil(1_000_000))
+        .unwrap_or(u64::MAX)
+        .max(1)
 }
 
 /// The scripts on one connection. Each call runs on a clone of the connection, which shares the
@@ -105,6 +112,13 @@ impl<C> fmt::Debug for RedisBackend<C> {
 impl<C: RedisConnection> LockBackend for RedisBackend<C> {
     const PROVIDER: &'static str = "redis";
 
+    async fn ping(&self) -> Result<(), LockError> {
+        redis::cmd("PING")
+            .query_async(&mut self.connection())
+            .await
+            .map_err(LockError::backend)
+    }
+
     async fn acquire(
         &self,
         name: &LockName,
@@ -112,10 +126,11 @@ impl<C: RedisConnection> LockBackend for RedisBackend<C> {
         ttl: Duration,
     ) -> Result<Option<u64>, LockError> {
         let mut connection = self.connection();
+        let key = lock_key(name);
         let fence: Option<u64> = self
             .acquire
-            .key(lock_key(name))
-            .key(fence_key(name))
+            .key(&key)
+            .key(fence_key(&key))
             .arg(owner.as_str())
             .arg(millis(ttl))
             .invoke_async(&mut connection)
@@ -161,13 +176,13 @@ mod tests {
     #[test]
     fn both_keys_share_the_last_levels_hash_tag() {
         assert_eq!(lock_key("app:job"), "app:{job}");
-        assert_eq!(fence_key("app:job"), "app:{job}:fence");
+        assert_eq!(fence_key(&lock_key("app:job")), "app:{job}:fence");
         assert_eq!(
             lock_key("app:lock:job:expire-passes"),
             "app:lock:job:{expire-passes}"
         );
         assert_eq!(
-            fence_key("app:lock:job:expire-passes"),
+            fence_key(&lock_key("app:lock:job:expire-passes")),
             "app:lock:job:{expire-passes}:fence"
         );
     }
@@ -175,6 +190,7 @@ mod tests {
     #[test]
     fn a_ttl_under_a_millisecond_is_one() {
         assert_eq!(millis(Duration::from_micros(10)), 1);
+        assert_eq!(millis(Duration::from_micros(1001)), 2);
         assert_eq!(millis(Duration::from_secs(30)), 30_000);
     }
 }

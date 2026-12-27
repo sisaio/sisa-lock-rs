@@ -22,7 +22,7 @@ PostgreSQL's own advisory locks.
 
 ## Behaviour
 
-- Acquire is one transaction of two statements. The first takes `pg_advisory_xact_lock` on the
+- Acquire is one transaction of two statements. The first tries `pg_try_advisory_xact_lock` on the
   name's hash. The second is `INSERT ... ON CONFLICT (name) DO UPDATE ... WHERE expires_at <
   clock_timestamp() OR owner = $owner RETURNING fence`, with the fence from
   `nextval('sisa_lock_fence')`.
@@ -51,9 +51,8 @@ saying why.
 
 ## Formats
 
-The table, the sequence and the name hash will be in [Formats](../formats.md#postgresql).
+The table, the sequence and the name hash are in [Formats](../formats.md#postgresql).
 
 ## Open questions
 
-- The sqlx version, and whether to also offer the migration as plain SQL.
 - Whether cleanup runs through sisa-scheduler once this repository uses it.

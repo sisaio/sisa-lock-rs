@@ -2,9 +2,12 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub use sisa_lock_core::{
-    AcquireSettings, LockError, LockFuture, LockGuard, LockName, LockOptions, LockProvider,
-    LockSettings, MAX_DURATION, MAX_NAME_LEN, ProviderKind, WaitForCancellationFuture, metrics,
+    AcquireSettings, CancellationToken, LockError, LockFuture, LockGuard, LockName, LockOptions,
+    LockProvider, LockSettings, MAX_DURATION, MAX_NAME_LEN, ProviderKind,
+    WaitForCancellationFuture, metrics, run_as_leader,
 };
+#[cfg(feature = "postgres")]
+pub use sisa_lock_postgres::{self as postgres, PgLeaseLocks};
 #[cfg(feature = "redis")]
 pub use sisa_lock_redis::{RedisLocks, redis, sisa_caching_redis};
 
@@ -28,7 +31,21 @@ pub async fn connect(
     match settings.provider {
         None => Err(LockError::InvalidSettings {
             field: "provider",
-            reason: "is not set; set it to `redis`".to_owned(),
+            reason: "is not set; set it to `redis` or `postgres`".to_owned(),
+        }),
+        #[cfg(feature = "postgres")]
+        Some(ProviderKind::Postgres) => {
+            let pool = postgres::sqlx::PgPool::connect(url)
+                .await
+                .map_err(LockError::backend)?;
+            Ok(Box::new(
+                PgLeaseLocks::new(namespace, pool)?.with_settings(settings.clone())?,
+            ))
+        }
+        #[cfg(not(feature = "postgres"))]
+        Some(ProviderKind::Postgres) => Err(LockError::InvalidSettings {
+            field: "provider",
+            reason: "enable the postgres feature".into(),
         }),
         Some(ProviderKind::Redis) => connect_redis(namespace, settings, url).await,
         Some(_) => Err(LockError::InvalidSettings {
@@ -157,3 +174,25 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "health")]
+pub use sisa_health_checks_core as health;
+/// Backend connectivity check. Register with the READY tag only.
+#[cfg(feature = "health")]
+#[derive(Debug)]
+pub struct LockReadiness(pub std::sync::Arc<dyn LockProvider>);
+
+#[cfg(feature = "health")]
+impl health::HealthCheck for LockReadiness {
+    async fn check(&self, context: &health::CheckContext) -> health::HealthResult {
+        match tokio::time::timeout(context.timeout(), self.0.ping()).await {
+            Ok(Ok(())) => health::HealthResult::healthy(),
+            _ => health::HealthResult::unhealthy("lock backend unavailable"),
+        }
+    }
+}
+
+#[cfg(feature = "cache")]
+mod cache;
+#[cfg(feature = "cache")]
+pub use cache::LockedCache;

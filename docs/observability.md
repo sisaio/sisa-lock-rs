@@ -11,7 +11,7 @@ creates its instruments when it is built, from the meter provider installed at t
 
 ## Metrics
 
-All under the meter `sisa-lock`, each with a `provider` attribute (`redis`) and a `namespace`
+All under the meter `sisa-lock`, each with a `provider` attribute (`redis` or `postgres`) and a `namespace`
 attribute with the provider's namespace.
 
 | Metric | Type | Attributes | What it counts |
@@ -21,6 +21,9 @@ attribute with the provider's namespace.
 | `sisa.lock.wait.duration` | histogram, seconds | `outcome`: `acquired`, `not_acquired` or `error` | How long each `acquire` waited; `try_acquire` doesn't wait and isn't recorded |
 | `sisa.lock.lost` | counter | `reason`: `refused`, `timeout` or `expired` | Leases that ended before their release |
 | `sisa.lock.errors` | counter | `operation`: `acquire`, `renew` or `release` | Backend calls that failed |
+| `sisa.lock.leader.duration` | histogram, seconds | | Duration of each leadership term |
+| `sisa.lock.leader.handovers` | counter | | Terms ended, including cancellation |
+| `sisa.lock.cleanup.rows` | counter | No provider or namespace | Expired PostgreSQL rows deleted across the table |
 
 `reason` says how a lease was lost:
 

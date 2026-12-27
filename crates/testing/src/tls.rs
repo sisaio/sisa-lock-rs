@@ -131,6 +131,7 @@ impl RedisTls {
             .await
             .expect("Docker must be running to start Redis for the tests");
         let port = container.get_host_port_ipv4(6379).await.unwrap();
+        crate::wait_for_port(port).await;
 
         Self {
             _container: container,

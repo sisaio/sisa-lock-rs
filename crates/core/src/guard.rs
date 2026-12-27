@@ -174,6 +174,16 @@ impl<B: LockBackend> Lease<B> {
     /// Releases the lease. `reply` is where `release` waits for the outcome; without it the guard
     /// was dropped, so a failure is only logged.
     async fn release(self, validity: &Validity, reply: Option<ReleaseRequest>) {
+        // A queued release can win the biased select after a runtime stall.
+        // Check the clock even if the holder never polled lost().
+        if validity.is_over() {
+            self.metrics.lost(self.ran_out());
+            tracing::warn!(lock = %self.name, fence = self.fence, "lease ended before release");
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(self.lost_error()));
+            }
+            return;
+        }
         let released = timeout(
             CALL_TIMEOUT,
             self.backend.release(&self.name, &self.owner).instrument(
@@ -258,6 +268,7 @@ impl<B: LockBackend> Lease<B> {
 /// ```
 #[must_use = "dropping the guard releases the lock at once"]
 pub struct LockGuard {
+    pub(crate) metrics: Arc<Metrics>,
     name: LockName,
     fence: u64,
     validity: Validity,
@@ -268,6 +279,7 @@ pub struct LockGuard {
 impl LockGuard {
     /// Starts the renewal task for `lease` and returns its guard.
     pub(crate) fn hold<B: LockBackend>(lease: Lease<B>) -> Self {
+        let metrics = lease.metrics.clone();
         let name = lease.name.clone();
         let fence = lease.fence;
         let validity = Validity::new(lease.lost_at(lease.acquired_at));
@@ -282,6 +294,7 @@ impl LockGuard {
             held.await;
         });
         Self {
+            metrics,
             name,
             fence,
             validity,

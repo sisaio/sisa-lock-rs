@@ -59,7 +59,13 @@ impl LockName {
         check(name)?;
 
         let full = format!("{namespace}:{name}");
-        check(&full)?;
+        // Joining two valid parts with one separator preserves every rule except length.
+        if full.len() > MAX_NAME_LEN {
+            return Err(LockError::InvalidName {
+                name: full,
+                reason: "is longer than 512 bytes",
+            });
+        }
         Ok(Self(full.into()))
     }
 }

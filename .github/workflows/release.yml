@@ -185,7 +185,7 @@ jobs:
               "https://crates.io/api/v1/crates/$1/$version"
           }
 
-          for crate in sisa-lock-core sisa-lock-redis sisa-lock; do
+          for crate in sisa-lock-core sisa-lock-redis sisa-lock-postgres sisa-lock; do
             while true; do
               if published "$crate"; then
                 echo "$crate $version is on crates.io already"
@@ -247,7 +247,7 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p "$OUT"
-          for crate in sisa-lock-core sisa-lock-redis sisa-lock; do
+          for crate in sisa-lock-core sisa-lock-redis sisa-lock-postgres sisa-lock; do
             cargo package -p "$crate" --locked --no-verify
             curl -sSfL -A "sisa-lock-rs release (github.com/$GITHUB_REPOSITORY)" \
               -o "$OUT/$crate-$version.crate" "https://static.crates.io/crates/$crate/$crate-$version.crate"

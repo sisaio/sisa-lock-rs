@@ -162,7 +162,7 @@ jobs:
       # Alone, so the workspace's other members don't turn its features on.
       - name: Build the facade with each feature
         run: |
-          for features in "" redis tls-rustls tls-native-tls; do
+          for features in "" redis postgres health cache tls-rustls tls-native-tls; do
             cargo check -p sisa-lock --features "$features" --locked
           done
 
@@ -184,7 +184,13 @@ jobs:
         run: rustup toolchain install "$MSRV" --profile minimal
 
       - name: Build at the MSRV
-        run: cargo "+$MSRV" check --workspace --all-targets --all-features --locked
+        run: cargo "+$MSRV" check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
+
+      # sisa-health-checks-core requires Rust 1.94.
+      - name: Check the health feature at its minimum Rust version
+        run: |
+          rustup toolchain install 1.94 --profile minimal
+          cargo +1.94 check --workspace --all-targets --all-features --locked
 
   # A change that breaks a published crate's API, against the PR's base, fails unless the PR
   # carries the `breaking` label. The base rather than crates.io, so that a break already merged
@@ -261,11 +267,13 @@ jobs:
   test:
     name: test
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # A tested PR still needs the oldest supported database on main.
+    if: needs.changes.outputs.coverage == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     env:
       REDIS_IMAGE: redis:8-alpine
+      POSTGRES_IMAGE: ${{ github.event_name == 'push' && 'postgres:15-alpine' || 'postgres:19-alpine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

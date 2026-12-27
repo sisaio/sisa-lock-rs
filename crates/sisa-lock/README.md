@@ -14,7 +14,13 @@ No backend is on by default; turn on the one you use.
 | `tls-rustls` | `rediss://` URLs through rustls; turns on `redis` | |
 | `tls-native-tls` | `rediss://` URLs through the system's TLS library; turns on `redis` | |
 
-PostgreSQL, for locks whose fence must survive a failover, comes in a later release.
+The `postgres` feature exposes `PgLeaseLocks` and the `postgres` module. Install the migration
+on a direct connection before starting workers. With existing sqlx migrations, copy the lease
+SQL into that history. For an empty database, run `postgres::MIGRATOR.run(&pool).await?`.
+Use `PgLeaseLocks::new("billing", pool.clone())?` to reuse a pool, or set
+`provider = "postgres"` and pass a database URL to `connect`. For TLS, enable the appropriate
+sqlx 0.8 TLS feature in the service. A failover preserves fences only if the promoted replica
+has the committed sequence and data.
 
 ## Efficiency or correctness
 
@@ -67,5 +73,23 @@ Code that takes locks is written against `LockProvider`, so the backend stays a 
 Cluster, Sentinel or a connection the service already has, build the provider with
 `RedisLocks::new` and `with_settings` instead.
 
-Each part is also its own crate, `sisa-lock-core` and `sisa-lock-redis`, whose docs cover the
-details: the lease and its renewal, the Redis keys, and the metrics.
+## Service helpers
+
+- Await `run_as_leader(&locks, "worker", &locks.options(), |fence, stop| async move { ... })`.
+  Drop the election future to stop. Use the fence on every protected write. Check the cancellation
+  token before starting work and keep tasks inside the future so cancellation can drop them.
+- With `health` and Rust 1.94, register `LockReadiness(Arc::new(locks))` through
+  `HealthRegistry::builder().check("locks", check).tags([READY])`. A backend outage should drain
+  lock-dependent traffic. Restarting healthy processes cannot restore the database, so leave
+  this check off the liveness probe.
+- With `cache`, import `LockedCache` and call
+  `store.get_or_compute_locked(key, ttl, &redis_locks, load).await`. Share the store locally
+  and use the same cache and lock namespace across instances. The renewable lease lasts three
+  seconds. Each Redis operation has a 250 ms budget. A failed lookup or lock call allows duplicate
+  loads. Use a bounded set of hot keys because each lock leaves a persistent fence.
+- For PostgreSQL, run `postgres::CleanupSettings::default().run(&pool)` as a supervised future.
+  Deserialize the `[cleanup]` section into this type to change `cron` (default `0 * * * *` UTC).
+  Use `postgres::xact_lock` for writes in one transaction. Use
+  `AdvisorySettings::try_session_lock` only on a dedicated direct connection and call
+  `session_unlock` once per acquisition. Set `pgbouncer = true` on `AdvisorySettings` with
+  transaction pooling to reject session locks.
