@@ -20,8 +20,8 @@ workspace = true
 default = []
 postgres = ["dep:sisa-lock-postgres"]
 health = ["dep:sisa-health-checks-core", "dep:tokio"]
-cache = ["redis", "dep:tokio", "dep:sisa-caching-core", "dep:siphasher"]
-# Locks on Redis or PostgreSQL: Redis, Valkey, Dragonfly or Garnet.
+cache = ["redis", "dep:tokio", "dep:sisa-caching-core", "dep:siphasher", "dep:serde_json"]
+# Locks on Redis, Valkey, Dragonfly or Garnet.
 redis = ["dep:sisa-lock-redis"]
 # `rediss://` URLs, through rustls.
 tls-rustls = ["redis", "sisa-lock-redis/tls-rustls"]
@@ -29,6 +29,7 @@ tls-rustls = ["redis", "sisa-lock-redis/tls-rustls"]
 tls-native-tls = ["redis", "sisa-lock-redis/tls-native-tls"]
 
 [dependencies]
+serde_json = { workspace = true, optional = true }
 siphasher = { version = "1", optional = true }
 sisa-lock-postgres = { path = "../postgres", version = "0.0.0", optional = true }
 sisa-health-checks-core = { version = "0.0.1", optional = true }

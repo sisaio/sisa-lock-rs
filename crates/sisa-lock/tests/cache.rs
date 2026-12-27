@@ -1,6 +1,6 @@
 //! Shared cold keys and outages.
 #![cfg(feature = "cache")]
-use sisa_lock::{LockedCache, RedisLocks, sisa_caching_redis::RedisCacheStore};
+use sisa_lock::{LockedCache, RedisLocks};
 use sisa_lock_testing::Redis;
 use std::{
     sync::{
@@ -19,7 +19,7 @@ async fn three_stores_load_once() {
     let mut tasks = tokio::task::JoinSet::new();
     for _ in 0..3 {
         let conn = server.connection().await;
-        let store = Arc::new(RedisCacheStore::new("app", conn.clone()).unwrap());
+        let store = Arc::new(LockedCache::new("app", conn.clone()).unwrap());
         let locks = Arc::new(RedisLocks::new("app", conn).unwrap());
         for _ in 0..20 {
             let (store, locks, loads) = (store.clone(), locks.clone(), loads.clone());
@@ -45,7 +45,7 @@ async fn three_stores_load_once() {
 async fn failure_releases_and_outage_bypasses() {
     let server = Redis::start().await;
     let conn = server.connection().await;
-    let store = RedisCacheStore::new("app", conn.clone()).unwrap();
+    let store = LockedCache::new("app", conn.clone()).unwrap();
     let locks = RedisLocks::new("app", conn).unwrap();
     assert!(
         store
@@ -74,16 +74,33 @@ async fn fallback_cannot_replace_a_newer_fill() {
 
     let cache = Redis::start().await;
     let server = Redis::start().await;
-    let store = RedisCacheStore::new("app", cache.connection().await).unwrap();
+    let store = LockedCache::new("app", cache.connection().await).unwrap();
     let locks = RedisLocks::new("app", server.connection().await).unwrap();
     server.pause().await;
     let result = store
         .get_or_compute_locked("key", TTL, &locks, || async {
             server.unpause().await;
-            store.set("key", 2, None).await.unwrap();
+            store.store().set("key", 2, None).await.unwrap();
             Ok::<_, ()>(1)
         })
         .await;
     assert_eq!(result, Ok(1));
-    assert_eq!(store.get::<i32>("key").await.unwrap(), Some(2));
+    assert_eq!(store.store().get::<i32>("key").await.unwrap(), Some(2));
+}
+
+#[tokio::test]
+async fn delayed_publication_preserves_an_intervening_fill() {
+    use sisa_caching_core::CacheStore;
+
+    let server = Redis::start().await;
+    let cache = LockedCache::new("app", server.connection().await).unwrap();
+    let locks = RedisLocks::new("locks", server.connection().await).unwrap();
+    let loaded = cache
+        .get_or_compute_locked("key", TTL, &locks, || async {
+            cache.store().set("key", 2, None).await.unwrap();
+            Ok::<_, ()>(1)
+        })
+        .await;
+    assert_eq!(loaded, Ok(1));
+    assert_eq!(cache.store().get::<i32>("key").await.unwrap(), Some(2));
 }
