@@ -12,6 +12,11 @@ The Redis locks need a server that runs Lua scripts with `SET NX PX`, `INCR`, `G
 `DEL`. Each lock is two keys with one hash tag, the name's last level: `<parent>:{<last>}` and
 `<parent>:{<last>}:fence`, so each script touches one slot.
 
+When upgrading, grant `GET` on both the lease and fence keys, plus `INCR` on the fence.
+At 2^53 and above the script reads the exact decimal fence to avoid Lua rounding.
+If this read is denied, the acquire fails and the script deletes the lease. The counter
+can have gaps. Correct the permissions before retrying.
+
 | Server | One primary | Cluster | Sentinel | TLS |
 | --- | --- | --- | --- | --- |
 | Redis 7.4, 8 | ✅ tested in CI | ✅ tested in CI | ✅ tested in CI | ✅ tested in CI |

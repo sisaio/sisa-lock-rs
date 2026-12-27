@@ -40,6 +40,9 @@ Each step is one Lua script, so it is atomic on the server. Garnet needs a
 | Renew | If `GET lock` is the owner, `PEXPIRE lock ttl` | 1, or 0 when the owner no longer holds it |
 | Release | If `GET lock` is the owner, `DEL lock` | 1, or 0 when the owner no longer holds it |
 
+At and above 2^53, the script returns the decimal bytes from `GET fence` to preserve
+precision. Grant `GET` on both keys. Failure to read the fence also deletes the lease.
+
 TTLs are whole milliseconds, at least 1. An owner token is new for each acquire; a client in
 another language should make its own from 128 random bits and never reuse one. The fence key never
 expires, so fences keep increasing across holders; deleting it restarts them at 1.

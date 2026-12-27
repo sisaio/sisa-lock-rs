@@ -288,3 +288,33 @@ async fn fences_remain_exact_above_lua_integer_precision() {
     assert_eq!(guard.fence(), start + 1);
     guard.release().await.unwrap();
 }
+
+#[tokio::test]
+async fn denied_large_fence_read_removes_the_lease_in_the_script() {
+    // Restrict only the disposable Redis container created for this test.
+    if std::env::var_os("REDIS_URL").is_some()
+        || std::env::var("REDIS_IMAGE").is_ok_and(|image| !image.starts_with("redis:"))
+    {
+        return;
+    }
+    let server = Redis::start().await;
+    let locks = locks(&server).await;
+    let name = LockName::new(locks.namespace(), "job").unwrap();
+    let mut conn = locks.backend().connection();
+    let (): () = conn.set(fence_key(&name), 1_u64 << 53).await.unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg("default")
+        .arg("-get")
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
+
+    // Call the backend directly so background cleanup cannot hide a leaked lease.
+    let result = locks
+        .backend()
+        .acquire(&name, &Owner::new(), Duration::from_secs(30))
+        .await;
+    assert!(matches!(result, Err(LockError::Backend(_))));
+    assert!(!conn.exists::<_, bool>(lock_key(&name)).await.unwrap());
+}

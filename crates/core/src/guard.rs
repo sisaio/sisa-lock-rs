@@ -185,17 +185,13 @@ impl<B: LockBackend> Lease<B> {
         )
         .await
         .unwrap_or_else(|_elapsed| Err(LockError::no_answer("release")));
+        if overdue {
+            self.metrics.lost(self.ran_out());
+        }
         let outcome = match released {
-            // A matching token lets us clean up safely, even when the
-            // holder can no longer rely on the lease. Always report loss.
-            result if overdue => {
-                self.metrics.lost(self.ran_out());
-                if let Err(error) = result {
-                    self.metrics.error(Operation::Release);
-                    tracing::warn!(lock = %self.name, fence = self.fence, %error, "late lease cleanup failed");
-                }
-                Err(self.lost_error())
-            }
+            // Cleanup cannot restore validity. Preserve a backend error so
+            // callers can distinguish unconfirmed cleanup from lease loss.
+            Ok(_) if overdue => Err(self.lost_error()),
             Ok(true) => Ok(()),
             // The lease ran out on the server before the task noticed: lost, though no renewal
             // said so.
