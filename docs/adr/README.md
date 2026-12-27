@@ -18,3 +18,4 @@ Don't re-propose an accepted decision without new evidence.
 | [0003](0003-redis-family-first.md) | Redis-family backends ship first and are made to work well; PostgreSQL follows | Proposed |
 | [0004](0004-redis-provider-on-sisa-caching-connections.md) | The Redis provider uses the connections of sisa-caching-redis | Proposed |
 | [0005](0005-no-redlock.md) | No Redlock in the first releases | Proposed |
+| [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Proposed |

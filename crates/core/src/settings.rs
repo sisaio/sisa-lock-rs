@@ -17,6 +17,8 @@ pub const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 pub enum ProviderKind {
     /// A Redis-family server: Redis, Valkey, Dragonfly or Garnet.
     Redis,
+    /// PostgreSQL table leases.
+    Postgres,
 }
 
 /// How `acquire` waits for a lock another holder has.

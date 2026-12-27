@@ -1,0 +1,32 @@
+[package]
+name = "sisa-lock-postgres"
+description = "PostgreSQL leases and advisory locks for Sisa Lock"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+# The tests use sisa-lock-testing, which isn't published, so a downloaded crate couldn't build
+# them.
+exclude = ["tests/"]
+keywords = ["lock", "distributed-lock", "postgres", "advisory", "fencing"]
+categories = ["concurrency", "database", "asynchronous"]
+
+[lints]
+workspace = true
+
+[dependencies]
+sisa-lock-core.workspace = true
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+siphasher = "1"
+cron-parser = "0.13"
+jiff = { version = "1", default-features = false, features = ["std"] }
+tokio.workspace = true
+tracing.workspace = true
+opentelemetry.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+sisa-lock-testing.workspace = true

@@ -67,6 +67,11 @@ pub trait LockBackend: Send + Sync + 'static {
     /// The `provider` attribute of the metrics, such as `redis`.
     const PROVIDER: &'static str;
 
+    /// Probe connectivity without taking a lease.
+    fn ping(&self) -> impl Future<Output = Result<(), LockError>> + Send {
+        async { Err(LockError::backend("backend does not support readiness")) }
+    }
+
     /// Takes `name` for `owner` for `ttl` if nobody holds it, and returns the lock's next fence:
     /// higher than every fence any earlier acquire of `name` returned. `None` when another owner
     /// holds it. When `owner` holds it already, because the connection sent the call twice, it

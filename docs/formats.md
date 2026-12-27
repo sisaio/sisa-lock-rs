@@ -46,6 +46,22 @@ expires, so fences keep increasing across holders; deleting it restarts them at 
 
 ## PostgreSQL
 
-Planned for 0.3.0: the `sisa_locks (name, owner, fence, expires_at)` table, the `sisa_lock_fence`
-sequence, and the hash from a lock name to an advisory-lock id. This section will hold them once
-they exist.
+The [migration](../crates/postgres/migrations/202612270001_leases.sql) creates
+`sisa_locks` and the shared bigint sequence `sisa_lock_fence`.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `name` | text, C collation, primary key | Full name, including the namespace |
+| `owner` | text, C collation | 32 lowercase hex digits unique to the acquire |
+| `fence` | bigint | Positive sequence value, with gaps allowed |
+| `expires_at` | timestamptz | Expiry by the database clock |
+
+Take the transaction advisory lock before allocating the fence. Upsert only for an expired
+row or the same owner. Commit before using the fence. Renew and delete only live rows for
+the matching owner. Keep the sequence at `CACHE 1 NO CYCLE` across cleanups and deployments.
+A cached range per session could issue lower values after a higher one was observed.
+
+The advisory key is SipHash-2-4 with both 64-bit key words zero. Hash the full name's UTF-8
+bytes without a length prefix, terminator or normalization. Interpret the result as a signed
+two's complement 64-bit integer. For `app:job` the key is `-6661928062730960177`.
+Cleanup reserves the separate two-integer advisory key `(1936289633, 1)`.

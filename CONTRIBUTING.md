@@ -47,7 +47,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
-cargo +1.89 check --workspace --all-targets --all-features --locked
+cargo +1.89 check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
+cargo +1.94 check --workspace --all-targets --all-features --locked
 cargo nextest run --workspace --all-features --locked
 cargo test --doc --workspace --all-features --locked
 cargo deny check
@@ -246,7 +247,7 @@ workflow from the Actions tab, optionally with a `version` such as `0.1.0`, and 
 PR with the version bump and the changelog section. Running it again brings the PR up to date with
 `main`. Merging the PR tags the commit as `v<version>`, drafts the GitHub release from the
 changelog, waits for CI to pass on that commit and for the maintainer to approve the `release`
-environment, and publishes `sisa-lock-core`, `sisa-lock-redis` and `sisa-lock` to crates.io in
+environment, and publishes `sisa-lock-core`, `sisa-lock-redis`, `sisa-lock-postgres` and `sisa-lock` to crates.io in
 that order. It then checks that crates.io serves the same `.crate` files the tag packages to,
 attaches them to the release with a signed provenance attestation, and publishes the release. A
 run that stopped halfway is finished by re-running its failed jobs: what is already published is

@@ -142,6 +142,10 @@ impl<C: RedisConnection> Sealed for RedisLocks<C> {}
 
 // The locks of `Locks`, on the Redis scripts.
 impl<C: RedisConnection> LockProvider for RedisLocks<C> {
+    fn ping(&self) -> LockFuture<'_, ()> {
+        self.locks.ping()
+    }
+
     fn try_acquire<'call>(
         &'call self,
         name: &'call str,

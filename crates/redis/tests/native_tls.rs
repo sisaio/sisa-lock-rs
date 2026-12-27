@@ -25,8 +25,11 @@ async fn connect_refuses_a_server_the_system_does_not_trust() {
     let error = RedisLocks::connect("app", tls.url()).await.unwrap_err();
 
     assert!(matches!(error, LockError::Backend(_)));
+    // OpenSSL and Apple's Security framework describe the same trust failure differently.
+    let detail = format!("{error:?}");
     assert!(
-        format!("{error:?}").contains("certificate verify failed"),
+        detail.contains("certificate verify failed")
+            || detail.contains("certificate was not trusted"),
         "{error:?}"
     );
 }

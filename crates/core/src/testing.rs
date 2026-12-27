@@ -35,6 +35,8 @@ pub(crate) struct Switches {
     pub(crate) renew_hangs: AtomicBool,
     /// Renewals panic, which ends the guard's task.
     pub(crate) renew_panics: AtomicBool,
+    /// An answer delayed by a whole TTL.
+    pub(crate) acquire_late: AtomicBool,
     /// Acquires take the lock but never answer, as when the reply is lost.
     pub(crate) acquire_hangs: AtomicBool,
     /// Releases never answer.
@@ -112,6 +114,9 @@ impl LockBackend for MemoryBackend {
 
         if self.switches.acquire_hangs.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
+        }
+        if self.switches.acquire_late.load(Ordering::Relaxed) {
+            tokio::time::sleep(ttl).await;
         }
         Ok(taken)
     }

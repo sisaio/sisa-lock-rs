@@ -34,6 +34,9 @@
 
 mod error;
 mod guard;
+mod leader;
+pub use leader::run_as_leader;
+pub use tokio_util::sync::CancellationToken;
 pub mod metrics;
 mod name;
 mod provider;
