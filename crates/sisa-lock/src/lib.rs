@@ -176,7 +176,7 @@ mod tests {
 }
 
 #[cfg(feature = "health")]
-pub use sisa_health_checks_core as health;
+pub use sisa_healthz_core as health;
 /// Backend connectivity check. Register with the READY tag only.
 #[cfg(feature = "health")]
 #[derive(Debug)]

@@ -96,5 +96,5 @@ The PostgreSQL provider targets versions 15 through 19 with sqlx 0.8. CI runs th
 contracts directly and through PgBouncer transaction pooling on 19 for PRs and 15 on main.
 A session lock needs a dedicated direct connection. Apply migrations outside PgBouncer.
 
-The optional `health` feature requires Rust 1.94 because of `sisa-health-checks-core`.
+The optional `health` feature requires Rust 1.94 because of `sisa-healthz-core`.
 The rest of the workspace supports Rust 1.89.

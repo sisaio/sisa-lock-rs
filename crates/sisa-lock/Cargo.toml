@@ -19,7 +19,7 @@ workspace = true
 # No default: a service names the backend it uses.
 default = []
 postgres = ["dep:sisa-lock-postgres"]
-health = ["dep:sisa-health-checks-core", "dep:tokio"]
+health = ["dep:sisa-healthz-core", "dep:tokio"]
 cache = ["redis", "dep:tokio", "dep:sisa-caching-core", "dep:siphasher", "dep:serde_json", "dep:tracing"]
 # Locks on Redis, Valkey, Dragonfly or Garnet.
 redis = ["dep:sisa-lock-redis"]
@@ -33,7 +33,7 @@ tracing = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 siphasher = { version = "1", optional = true }
 sisa-lock-postgres = { path = "../postgres", version = "0.1.0", optional = true }
-sisa-health-checks-core = { version = "0.0.1", optional = true }
+sisa-healthz-core = { version = "0.1.0", optional = true }
 sisa-caching-core = { version = "0.4.0", optional = true }
 tokio = { workspace = true, optional = true }
 # One crate per part; this one re-exports them and builds the provider the settings name.

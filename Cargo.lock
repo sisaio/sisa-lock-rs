@@ -2852,10 +2852,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "sisa-health-checks-core"
-version = "0.0.1"
+name = "sisa-healthz-core"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f36ff0d2c0b1d061bbf0d9f012142ff1e53900a1abcab43283e05a72d52dabe1"
+checksum = "3a13b9f1d69fe2a14560112d3229a93ea49e2a47305df99df0f34f33d2269149"
 dependencies = [
  "futures-util",
  "opentelemetry",
@@ -2873,7 +2873,7 @@ dependencies = [
  "serde_json",
  "siphasher",
  "sisa-caching-core",
- "sisa-health-checks-core",
+ "sisa-healthz-core",
  "sisa-lock-core",
  "sisa-lock-postgres",
  "sisa-lock-redis",

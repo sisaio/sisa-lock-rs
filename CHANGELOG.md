@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows
 ### Added
 
 - add PostgreSQL locks, leader election, cache fills and readiness
+- expose the readiness check through `sisa-healthz-core` 0.1.0 with the `health` feature
 - *(redis)* [**breaking**] hash-tag only a lock name's last level in its keys
 - *(facade)* add the sisa-lock crate and build the provider from settings
 - *(core)* record lock metrics and spans
