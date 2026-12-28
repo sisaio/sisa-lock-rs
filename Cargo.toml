@@ -4,7 +4,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 authors = ["Sang Au <auvansang@outlook.com>"]
 edition = "2024"
 rust-version = "1.89"
@@ -34,8 +34,8 @@ todo = "warn"
 
 [workspace.dependencies]
 # The library crates, at the coordinated version.
-sisa-lock-core = { path = "crates/core", version = "0.0.0" }
-sisa-lock-redis = { path = "crates/redis", version = "0.0.0" }
+sisa-lock-core = { path = "crates/core", version = "0.1.0" }
+sisa-lock-redis = { path = "crates/redis", version = "0.1.0" }
 
 # The connections of the Redis-family cache, so a service shares one client between its cache and
 # its locks.
