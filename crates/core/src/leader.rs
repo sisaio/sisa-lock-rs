@@ -1,19 +1,38 @@
-use crate::{CancellationToken, LockError, LockGuard, LockOptions, LockProvider};
-use std::time::Duration;
-use tokio::time::{Instant, sleep};
+//! Leader election: one instance at a time runs a task, for as long as it holds a lock.
 
-// Records aborted terms too, including when the caller drops the election future.
-struct Term<'a>(&'a LockGuard, Instant);
+use std::{
+    future::{poll_fn, ready},
+    pin::pin,
+    task::Poll,
+    time::Duration,
+};
+
+use tokio::time::{Instant, sleep};
+use tokio_util::sync::CancellationToken;
+
+use crate::{LockError, LockGuard, LockOptions, LockProvider};
+
+/// A term as the leader. Records its end when dropped, so also when the caller drops the
+/// election's future.
+struct Term<'a> {
+    guard: &'a LockGuard,
+    started: Instant,
+}
+
+// Counts the handover and how long the term lasted.
 impl Drop for Term<'_> {
     fn drop(&mut self) {
-        self.0.metrics.end_term(self.1.elapsed());
+        self.guard.metrics.end_term(self.started.elapsed());
     }
 }
 
-/// Campaign until dropped, retrying after contention, task completion or backend loss.
-/// Each task gets its term's fence and cancellation token. On loss it gets one poll to
-/// observe cancellation before being dropped. Keep work inside the future and fence writes.
-/// Blocking code and detached tasks cannot be stopped by dropping a Rust future.
+/// Campaigns for the lock until dropped, and runs `task` each time this instance holds it. It
+/// tries again after contention, after the task ends and when the backend fails.
+///
+/// The task gets its term's fence and a cancellation token. When the lease is lost, the token is
+/// cancelled and the task is polled once more to see it, then dropped. Keep the work inside the
+/// future, and pass the fence to the writes it protects: dropping a future doesn't stop blocking
+/// code or a detached task.
 pub async fn run_as_leader<F, Fut>(
     provider: &dyn LockProvider,
     name: &str,
@@ -25,25 +44,38 @@ where
     Fut: Future<Output = ()>,
 {
     options.renewal()?;
+
     let pause = (options.ttl / 10).clamp(Duration::from_millis(1), Duration::from_millis(200));
+    // Whether the backend's failures going on have logged their warning. A backend that is down
+    // fails several tries a second.
+    let mut failing = false;
+
     loop {
         match provider.acquire(name, options).await {
             Ok(guard) => {
+                failing = false;
                 run_term(&guard, &mut task).await;
+
                 if let Err(error) = guard.release().await {
-                    tracing::warn!(lock=name,%error,"leader release failed");
+                    tracing::warn!(lock = name, %error, "the leader's lock wasn't released");
                 }
             }
-            Err(LockError::NotAcquired { .. }) => {}
+            Err(LockError::NotAcquired { .. }) => failing = false,
             Err(error @ LockError::Backend(_)) => {
-                tracing::warn!(lock=name,%error,"leader election failed")
+                if !failing {
+                    tracing::warn!(lock = name, %error, "the leader election failed; it keeps trying");
+                }
+
+                failing = true;
             }
             Err(error) => return Err(error),
         }
+
         sleep(pause).await;
     }
 }
 
+/// Runs the task until it ends or the lease is lost.
 async fn run_term<F, Fut>(guard: &LockGuard, task: &mut F)
 where
     F: FnMut(u64, CancellationToken) -> Fut,
@@ -52,54 +84,70 @@ where
     if guard.is_lost() {
         return;
     }
-    let _term = Term(guard, Instant::now());
+
+    let _term = Term {
+        guard,
+        started: Instant::now(),
+    };
     let stop = CancellationToken::new();
     let _cancel = stop.clone().drop_guard();
-    let mut work = std::pin::pin!(task(guard.fence(), stop.clone()));
+    let mut work = pin!(task(guard.fence(), stop.clone()));
+
     tokio::select! {
         biased;
         () = guard.lost() => stop.cancel(),
-        // The election may resume before the renewal task after a runtime stall.
-        completed = std::future::poll_fn(|cx| {
+        // After a stall of the runtime, the task may be polled before the renewal task has seen
+        // that the lease ran out, so each poll checks it.
+        completed = poll_fn(|context| {
             if guard.is_lost() {
-                return std::task::Poll::Ready(false);
+                return Poll::Ready(false);
             }
-            work.as_mut().poll(cx).map(|()| true)
+
+            work.as_mut().poll(context).map(|()| true)
         }) => {
-            if completed { return; }
+            if completed {
+                return;
+            }
+
             stop.cancel();
         }
     }
+
     tokio::select! {
         biased;
         () = &mut work => {},
-        () = std::future::ready(()) => {
-            tracing::warn!(lock = %guard.name(), fence = guard.fence(), "leader task ignored cancellation and was dropped");
+        () = ready(()) => {
+            tracing::warn!(lock = %guard.name(), fence = guard.fence(), "the leader's task ignored its cancellation and was dropped");
         }
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn stalled_election_checks_expiry_before_resuming_work() {
-    use crate::{Locks, testing::MemoryBackend};
+#[cfg(test)]
+mod tests {
     use std::task::{Context, Waker};
 
-    let locks = Locks::new("app", MemoryBackend::default()).unwrap();
-    let ttl = Duration::from_secs(10);
-    let guard = locks
-        .acquire("job", &LockOptions::lease(ttl))
-        .await
-        .unwrap();
-    let mut task = |_, stop: CancellationToken| async move {
-        tokio::task::yield_now().await;
-        assert!(stop.is_cancelled());
-    };
-    let mut term = std::pin::pin!(run_term(&guard, &mut task));
-    let mut context = Context::from_waker(Waker::noop());
-    assert!(term.as_mut().poll(&mut context).is_pending());
-    // Move time without allowing the renewal task to run first.
-    let _ = std::pin::pin!(tokio::time::advance(ttl))
-        .as_mut()
-        .poll(&mut context);
-    assert!(term.as_mut().poll(&mut context).is_ready());
+    use super::*;
+    use crate::{Locks, testing::MemoryBackend};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_election_checks_the_lease_before_it_resumes_the_task() {
+        let locks = Locks::new("app", MemoryBackend::default()).unwrap();
+        let ttl = Duration::from_secs(10);
+        let guard = locks
+            .acquire("job", &LockOptions::lease(ttl))
+            .await
+            .unwrap();
+        let mut task = |_, stop: CancellationToken| async move {
+            tokio::task::yield_now().await;
+            assert!(stop.is_cancelled());
+        };
+        let mut term = pin!(run_term(&guard, &mut task));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(term.as_mut().poll(&mut context).is_pending());
+
+        // Moves time without letting the renewal task run first.
+        let _ = pin!(tokio::time::advance(ttl)).as_mut().poll(&mut context);
+
+        assert!(term.as_mut().poll(&mut context).is_ready());
+    }
 }

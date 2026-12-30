@@ -1,150 +1,88 @@
-//! PostgreSQL leases on an application pool. Run [`MIGRATOR`] before acquiring locks.
+//! Distributed locks in the service's own PostgreSQL database, as rows with an expiry, for a
+//! service that has no Redis or whose locks must survive a failover with the data they protect.
+//!
+//! Run [`MIGRATOR`] before the first lock. [`PgLeaseLocks`] holds a lock as a renewed lease, which
+//! works through PgBouncer's transaction pooling too, and [`CleanupSettings::run`] deletes the
+//! rows of leases that ran out. For work inside one transaction, [`xact_lock`] takes PostgreSQL's
+//! own advisory lock, which needs no row and no renewal.
+
 mod advisory;
+mod backend;
 mod cleanup;
 
-pub use advisory::*;
-pub use cleanup::*;
+pub use advisory::{AdvisorySettings, advisory_id, session_unlock, try_xact_lock, xact_lock};
+use backend::Backend;
+pub use cleanup::{CleanupSettings, cleanup_expired};
 use sisa_lock_core::{
-    LockError, LockFuture, LockGuard, LockName, LockOptions, LockProvider, LockSettings, Locks,
-    backend::{LockBackend, Owner},
+    LockError, LockFuture, LockGuard, LockOptions, LockProvider, LockSettings, Locks,
     sealed::Sealed,
 };
+/// The sqlx crate this one is built on, for building pools without depending on it.
 pub use sqlx;
 use sqlx::PgPool;
-use std::time::Duration;
 
-/// Embedded schema. Services with their own migration history can copy the SQL instead.
+/// The migrations of the lock table. A service with a migration history of its own can copy their
+/// SQL instead.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-/// Renewable leases using the service's own database pool.
+/// Locks in the service's own PostgreSQL database, named `{namespace}:{name}`.
 #[derive(Debug)]
 pub struct PgLeaseLocks(Locks<Backend>);
 
 impl PgLeaseLocks {
-    /// Use an existing pool. Lease queries disable statement caching for transaction pools.
+    /// Locks in `namespace` on `pool`, with the default settings.
     pub fn new(namespace: &str, pool: PgPool) -> Result<Self, LockError> {
-        Locks::new(namespace, Backend(pool)).map(Self)
+        Locks::new(namespace, Backend::new(pool)).map(Self)
     }
-    /// Apply validated lease and retry defaults.
+
+    /// The same locks with `settings`, which set the defaults of [`options`](Self::options) and
+    /// how often `acquire` retries.
     pub fn with_settings(self, settings: LockSettings) -> Result<Self, LockError> {
         self.0.with_settings(settings).map(Self)
     }
-    /// The prefix shared by all locks.
+
+    /// The namespace in front of every lock name.
     pub fn namespace(&self) -> &str {
         self.0.namespace()
     }
-    /// Current defaults.
+
+    /// The settings.
     pub fn settings(&self) -> &LockSettings {
         self.0.settings()
     }
-    /// Options for one acquire.
+
+    /// The options the settings give: their TTL, wait and renewal.
     pub fn options(&self) -> LockOptions {
         self.0.options()
     }
 }
 
+// One of the providers this workspace ships.
 impl Sealed for PgLeaseLocks {}
+
+// The locks of `Locks`, on the lock table.
 impl LockProvider for PgLeaseLocks {
-    fn try_acquire<'a>(
-        &'a self,
-        name: &'a str,
-        options: &'a LockOptions,
-    ) -> LockFuture<'a, Option<LockGuard>> {
-        self.0.try_acquire(name, options)
-    }
-    fn acquire<'a>(&'a self, name: &'a str, options: &'a LockOptions) -> LockFuture<'a, LockGuard> {
-        self.0.acquire(name, options)
-    }
-    fn options(&self) -> LockOptions {
-        self.0.options()
-    }
     fn ping(&self) -> LockFuture<'_, ()> {
         self.0.ping()
     }
-}
 
-struct Backend(PgPool);
+    fn try_acquire<'call>(
+        &'call self,
+        name: &'call str,
+        options: &'call LockOptions,
+    ) -> LockFuture<'call, Option<LockGuard>> {
+        self.0.try_acquire(name, options)
+    }
 
-fn micros(ttl: Duration) -> i64 {
-    // Core caps TTL at one day. Round up so the server never shortens it.
-    ttl.as_nanos().div_ceil(1000) as i64
-}
+    fn acquire<'call>(
+        &'call self,
+        name: &'call str,
+        options: &'call LockOptions,
+    ) -> LockFuture<'call, LockGuard> {
+        self.0.acquire(name, options)
+    }
 
-impl LockBackend for Backend {
-    const PROVIDER: &'static str = "postgres";
-    async fn ping(&self) -> Result<(), LockError> {
-        sqlx::raw_sql("SELECT 1")
-            .execute(&self.0)
-            .await
-            .map_err(LockError::backend)?;
-        Ok(())
-    }
-    async fn acquire(
-        &self,
-        name: &LockName,
-        owner: &Owner,
-        ttl: Duration,
-    ) -> Result<Option<u64>, LockError> {
-        // Serialize before nextval, even across a DELETE. Otherwise an earlier sequence
-        // value can sit behind a row lock and become visible after a higher fence.
-        let mut tx = self.0.begin().await.map_err(LockError::backend)?;
-        if !try_xact_lock(&mut tx, name).await? {
-            tx.rollback().await.map_err(LockError::backend)?;
-            return Ok(None);
-        }
-        let fence: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO sisa_locks AS held (name, owner, expires_at)
-             VALUES ($1,$2,clock_timestamp() + $3::bigint * interval '1 microsecond')
-             ON CONFLICT (name) DO UPDATE SET owner=excluded.owner, fence=excluded.fence,
-                 expires_at=excluded.expires_at
-             WHERE held.expires_at <= clock_timestamp() OR held.owner=excluded.owner
-             RETURNING fence",
-        )
-        .persistent(false)
-        .bind(&**name)
-        .bind(owner.as_str())
-        .bind(micros(ttl))
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(LockError::backend)?;
-        tx.commit().await.map_err(LockError::backend)?;
-        Ok(fence.map(|value| value as u64))
-    }
-    async fn renew(
-        &self,
-        name: &LockName,
-        owner: &Owner,
-        ttl: Duration,
-    ) -> Result<bool, LockError> {
-        let mut tx = self.0.begin().await.map_err(LockError::backend)?;
-        // PgBouncer must keep the same backend through Parse and Bind, even for
-        // an unnamed statement. Release has the same requirement.
-        let result = sqlx::query(
-            "UPDATE sisa_locks SET expires_at=clock_timestamp()+$3::bigint * interval '1 microsecond'
-             WHERE name=$1 AND owner=$2 AND expires_at>clock_timestamp()",
-        )
-        .persistent(false)
-        .bind(&**name)
-        .bind(owner.as_str())
-        .bind(micros(ttl))
-        .execute(&mut *tx)
-        .await
-        .map_err(LockError::backend)?;
-        tx.commit().await.map_err(LockError::backend)?;
-        Ok(result.rows_affected() == 1)
-    }
-    async fn release(&self, name: &LockName, owner: &Owner) -> Result<bool, LockError> {
-        let mut tx = self.0.begin().await.map_err(LockError::backend)?;
-        let result = sqlx::query(
-            "DELETE FROM sisa_locks WHERE name=$1 AND owner=$2 AND expires_at>clock_timestamp()",
-        )
-        .persistent(false)
-        .bind(&**name)
-        .bind(owner.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(LockError::backend)?;
-        tx.commit().await.map_err(LockError::backend)?;
-        Ok(result.rows_affected() == 1)
+    fn options(&self) -> LockOptions {
+        self.0.options()
     }
 }
