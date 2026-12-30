@@ -2,7 +2,7 @@
 
 Short records of significant decisions: why, not only what. The rules:
 
-1. Copy [0000-template.md](0000-template.md) to the next number, such as `0006-short-title.md`.
+1. Copy [0000-template.md](0000-template.md) to the next number, such as `0042-short-title.md`.
 2. Open it as **Proposed** in the PR that needs it. It becomes **Accepted** when the PR merges.
 3. Never rewrite an accepted ADR. Write a new one and mark the old one **Superseded by
    ADR-XXXX**.
@@ -11,6 +11,7 @@ Short records of significant decisions: why, not only what. The rules:
 
 Don't re-propose an accepted decision without new evidence.
 
+<!-- own: records -->
 | # | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-every-guard-carries-a-fencing-token.md) | Every guard carries a fencing token, strictly increasing per lock name | Proposed |
@@ -20,3 +21,4 @@ Don't re-propose an accepted decision without new evidence.
 | [0005](0005-no-redlock.md) | No Redlock in the first releases | Proposed |
 | [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Proposed |
 | [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Proposed |
+<!-- end own -->

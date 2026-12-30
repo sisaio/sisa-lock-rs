@@ -1,10 +1,10 @@
 # Crate: sisa-lock-testing
 
-Status: **Accepted** · Published: no · Label: `area:testing` · Commit scope: `testing`
+Status: **Implemented** in 0.1.0 · Published: no · Label: `area:testing` · Commit scope: `testing`
 
 ## Purpose
 
-What the providers' tests share: Redis-family servers in Docker, faults to inject, and the
+What the providers' tests share: Redis-family and PostgreSQL servers in Docker, faults to inject, and the
 contract suite every provider runs. Not published.
 
 ## Public contract
@@ -14,9 +14,10 @@ contract suite every provider runs. Not published.
 | `Redis` | A fresh server per test; `pause`, `unpause`, `stop`, `restart` |
 | `RedisCluster` | Three primaries, joined by gossip or, on Dragonfly, `DFLYCLUSTER CONFIG` |
 | `RedisSentinel` | A primary, a replica and a Sentinel; `failover`, `demote_old_primary`, `pause_primary` |
+| `postgres::Postgres` | A fresh PostgreSQL server per test, `POSTGRES_IMAGE`, by default `postgres:19-alpine`; `pause`, `unpause`, and `bouncer`, PgBouncer in front of it in transaction pooling |
 | `RedisTls` | A TLS-only server on certificates made for the test, with or without client certificates |
 | `Proxy` | A TCP proxy a test can cut, as a network split would |
-| `Server` | Which server `REDIS_IMAGE` names |
+| `Server` | Which server `REDIS_IMAGE` names, by default `redis:8-alpine` |
 | `eventually` | Polls until a condition holds, for 5 s |
 | `contract` | The checks every provider passes |
 | `rustls` feature | `RedisTls::client`, with the CA and the client certificate |

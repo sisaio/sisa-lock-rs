@@ -68,6 +68,13 @@ task, so they start new traces rather than joining the caller's.
 | warn | `lock lost: a dropped lock's lease was over before its release` | `lock`, `fence` |
 | warn | `a lock renewal failed` | `lock`, `fence`, `error`; retried until the margin |
 | warn | `a dropped lock's release failed; its lease runs out instead` | `lock`, `fence`, `error` |
+| warn | `the leader election failed; it keeps trying` | `lock`, `error`; once until it works again |
+| warn | `the leader's lock wasn't released` | `lock`, `error` |
+| warn | `the leader's task ignored its cancellation and was dropped` | `lock`, `fence` |
+| warn | `the cleanup of expired leases failed` | `error`; tried again at its next time |
+| warn | `a loaded value couldn't be encoded for the cache` | `cache` |
+| warn | `a loaded value wasn't cached` | `cache`, `kind` |
+| warn | `caching a loaded value timed out` | `cache` |
 
 No metric, span or log carries a holder's owner token: anyone who has it can renew or release the
 lock. The unit tests check that it never reaches a span or log.

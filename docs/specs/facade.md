@@ -1,6 +1,6 @@
 # Crate: sisa-lock
 
-Status: **Accepted** · Published: yes · Label: `area:facade` · Commit scope: `facade`
+Status: **Implemented** in 0.1.0 · Published: yes · Label: `area:facade` · Commit scope: `facade`
 
 ## Purpose
 
