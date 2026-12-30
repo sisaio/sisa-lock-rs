@@ -11,8 +11,6 @@ doesn't last: the next sync overwrites it.
 | Rulesets on `main` and the `v*` tags | `rulesets/main.json`, `rulesets/release-tags.json` | A repository admin, with `rulesets.sh` |
 | Merge settings: rebase only, merged branches deleted, no wiki, no project board | `rulesets.sh` | The same script |
 
-The release setup comes with [#12](https://github.com/sisaio/sisa-lock-rs/issues/12).
-
 The scripts are the same files in every sisaio repository; only the YAML and JSON they read
 differ.
 
@@ -98,7 +96,7 @@ replaced, and rulesets made by hand under other names are left alone.
 crates.io limits how fast an account publishes: 5 crates it has never seen, then one more every
 10 minutes; and 30 new versions of crates it has, then one more a minute. The publish job waits
 out a `429 Too Many Requests` for up to an hour in all, and skips what is already published when
-it is re-run, so a release with many new crates only takes longer. The first release has three new crates, under the limit, and needs the token: a crate that isn't on crates.io yet can't have a trusted publisher. crates.io raises an account's
+it is re-run, so a release with many new crates only takes longer. crates.io raises an account's
 limit on request, at help@crates.io.
 
 ## Security

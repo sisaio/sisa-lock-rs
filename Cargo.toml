@@ -1,3 +1,4 @@
+# own: packages
 # The library crates.
 [workspace]
 members = ["crates/*"]
@@ -11,6 +12,7 @@ rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/sisaio/sisa-lock-rs"
 readme = "README.md"
+# end own
 
 # Lints every package takes, through its `[lints] workspace = true`, for all its targets: library,
 # tests, benches and examples. The same block is in every sisaio crate repository.
@@ -22,7 +24,7 @@ missing_debug_implementations = "warn"
 missing_docs = "warn"
 
 # A name means one thing in its scope: a new binding may reuse one only for the same value
-# converted, such as `let name = name.into()`. Names are whole words, so no name is a single
+# converted, such as `let prefix = prefix.into()`. Names are whole words, so no name is a single
 # letter. Library code returns errors: no `unwrap` outside tests (clippy.toml allows it there), and
 # no `dbg!` or `todo!` left behind.
 [workspace.lints.clippy]
@@ -32,6 +34,7 @@ unwrap_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
 
+# own: dependencies
 [workspace.dependencies]
 # The library crates, at the coordinated version.
 sisa-lock-core = { path = "crates/core", version = "0.1.0" }
@@ -91,3 +94,4 @@ debug = true
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+# end own

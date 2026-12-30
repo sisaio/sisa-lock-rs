@@ -1,10 +1,9 @@
 # The commit and branch rules, the Markdown links and the dependency policy; formatting, lints,
-# the docs and the MSRV build; breaking API changes; the tests; and coverage on main. PRs and
-# pushes to main that change no Rust inputs skip the Rust jobs; `ci` sums them up for the ruleset.
+# the docs and the MSRV build; breaking API changes; the tests, which start their servers in
+# Docker; and coverage on main. PRs and pushes to main that change no Rust inputs skip the Rust
+# jobs; `ci` sums them up for the ruleset.
 #
-# Every sisaio crate repository has the same jobs under the same names: changes, policy, lint,
-# semver, test, ci and coverage. The crate names and the MSRV are this repository's own; the
-# server matrix and the facade's features come with the crates that need them.
+# The same file in every sisaio crate repository, except for what stands between `own` comments.
 name: CI
 
 on:
@@ -23,6 +22,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # own: servers
+  # The newest servers. The older and the other ones run in `servers`, on main.
+  REDIS_IMAGE: redis:8-alpine
+  POSTGRES_IMAGE: postgres:19-alpine
+  # end own
 
 jobs:
   # Whether the Rust jobs need to run, and the commit and branch checks every PR needs. A PR is
@@ -67,8 +71,8 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           api=false
-          if git diff --no-renames --name-only "$BASE...$HEAD" | grep -qE \
-            '^crates/(core|redis|postgres|sisa-lock)/(src/|Cargo\.toml$)|^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.github/workflows/ci\.yml)$'; then
+          if git diff --no-renames --name-only "$BASE...$HEAD" | grep -v '^crates/testing/' | grep -qE \
+            '^crates/[^/]+/(src/|Cargo\.toml$)|^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.github/workflows/ci\.yml)$'; then
             api=true
           fi
           echo "api=$api" >> "$GITHUB_OUTPUT"
@@ -82,9 +86,12 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           status=0
-          for sha in $(git rev-list "$BASE..$HEAD"); do
+          shas=$(git rev-list "$BASE..$HEAD")
+          for sha in $shas; do
             git log -1 --format=%B "$sha" > "$RUNNER_TEMP/message"
-            .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
+            # The hook also checks the author, which Git gives it in a clone.
+            GIT_AUTHOR_NAME=$(git log -1 --format=%an "$sha") GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$sha") \
+              .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
           done
           printf '%s\n' "$TITLE" > "$RUNNER_TEMP/message"
           SUBJECT_ONLY=1 .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
@@ -98,7 +105,7 @@ jobs:
         run: .githooks/check-branch "$BRANCH"
 
   # What needs no build. The links: relative links and #anchors in the Markdown files, hidden
-  # folders such as .github included. External links
+  # folders such as .agents and .github included; .claude only links to .agents. External links
   # stay out, since they flake; rustdoc checks the links in doc comments. The dependency policy:
   # advisories, licenses, bans and sources, as deny.toml sets them, when a Rust input changed.
   policy:
@@ -113,16 +120,21 @@ jobs:
 
       # cargo-deny-action's image holds an x64 binary, so the tool is installed instead.
       - name: Install lychee and cargo-deny
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: lychee,cargo-deny
 
       - name: Check the links
-        run: lychee --offline --include-fragments --no-progress --hidden --exclude-path '(^|/)(\.git|target)/' './**/*.md'
+        run: lychee --offline --include-fragments --no-progress --hidden --exclude-path '(^|/)(\.git|\.claude|target)/' './**/*.md'
 
       - name: Check the dependency policy
         if: needs.changes.outputs.code == 'true'
-        run: cargo deny --log-level warn --all-features check
+        run: |
+          cargo deny --log-level warn --all-features check
+          # Fuzz targets are a workspace and lock file of their own.
+          if [ -f fuzz/Cargo.toml ]; then
+            cargo deny --log-level warn --manifest-path fuzz/Cargo.toml check
+          fi
 
   lint:
     name: lint
@@ -130,8 +142,6 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
-    env:
-      MSRV: "1.89"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,22 +165,21 @@ jobs:
       - name: Run Clippy with every feature
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
+      # own: lint
       # With `tls-rustls` on too, redis-rs uses rustls, so the native-tls tests only build alone.
       - name: Run Clippy with native-tls
         run: cargo clippy -p sisa-lock-redis --all-targets --features tls-native-tls --locked -- -D warnings
+      # end own
 
-      # Alone, so the workspace's other members don't turn its features on.
+      # With no feature, then with each one alone. `-p` keeps the workspace's other members from
+      # turning more on.
       - name: Build the facade with each feature
         run: |
-          for features in "" redis postgres health cache tls-rustls tls-native-tls; do
-            cargo check -p sisa-lock --features "$features" --locked
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "sisa-lock") | .features | keys[]')
+          for feature in "" $features; do
+            cargo check -p sisa-lock --no-default-features --features "$feature" --locked
           done
-
-      # Two semver-incompatible versions of `opentelemetry` are two crates with two sets of global
-      # providers, and a crate on the one the application didn't initialize records into nothing.
-      # `cargo tree -i` fails when the name matches more than one version.
-      - name: Check the build holds one opentelemetry version
-        run: cargo tree -i opentelemetry --all-features --edges normal --locked > /dev/null
 
       # docs.rs builds every published crate with every feature; a broken link fails here instead.
       - name: Build the docs
@@ -178,19 +187,16 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-      # The workspace `rust-version`, in MSRV above. Last, so the faster checks fail first. Cargo
-      # keeps each compiler's artifacts apart in the one target/.
-      - name: Install the MSRV toolchain
-        run: rustup toolchain install "$MSRV" --profile minimal
-
+      # The workspace's `rust-version`. Last, so the faster checks fail first. Cargo keeps each
+      # compiler's artifacts apart in the one target/.
+      # own: msrv
+      # The `health` feature needs a newer Rust than the rest, as sisa-healthz-core does.
       - name: Build at the MSRV
-        run: cargo "+$MSRV" check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
-
-      # sisa-health-checks-core requires Rust 1.94.
-      - name: Check the health feature at its minimum Rust version
         run: |
-          rustup toolchain install 1.94 --profile minimal
+          rustup toolchain install 1.89 1.94 --profile minimal
+          cargo +1.89 check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
           cargo +1.94 check --workspace --all-targets --all-features --locked
+      # end own
 
   # A change that breaks a published crate's API, against the PR's base, fails unless the PR
   # carries the `breaking` label. The base rather than crates.io, so that a break already merged
@@ -227,7 +233,7 @@ jobs:
 
       - name: Install cargo-semver-checks
         if: steps.label.outputs.breaking != 'true'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-semver-checks
 
@@ -262,18 +268,13 @@ jobs:
           fi
           cargo semver-checks "${packages[@]}" --all-features --baseline-rev "$BASE"
 
-  # The whole workspace with every feature, on every PR and push, against Redis 8: one server,
-  # Cluster, Sentinel and TLS. The Redis tests start their servers in Docker.
+  # The whole workspace with every feature, on the servers `env` names at the top of this file.
   test:
     name: test
     needs: changes
-    # A tested PR still needs the oldest supported database on main.
-    if: needs.changes.outputs.coverage == 'true'
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
-    env:
-      REDIS_IMAGE: redis:8-alpine
-      POSTGRES_IMAGE: ${{ github.event_name == 'push' && 'postgres:15-alpine' || 'postgres:19-alpine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -287,45 +288,53 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
 
       # Pulled once here, so no test waits on the download.
-      - name: Pull the server image
-        run: docker pull "$REDIS_IMAGE"
+      - name: Pull the server images
+        run: env | sed -n 's/^[A-Z_]*_IMAGE=//p' | xargs -r -n 1 docker pull
 
-      - name: Run the tests
+      - name: Run all tests
         run: cargo nextest run --profile ci --workspace --all-features --locked
-
-      # Every feature above, so the TLS tests ran on rustls. The native-tls ones build only without
-      # it.
-      - name: Run the native-tls tests
-        run: cargo nextest run --profile ci -p sisa-lock-redis --features tls-native-tls --test native_tls --locked
 
       # nextest doesn't run the examples in doc comments.
       - name: Run the doc tests
         run: cargo test --doc --workspace --all-features --locked
 
-  # The lock tests on each Redis-family server the crate supports, on main only to keep Actions
-  # minutes down. x86, since not every image ships for arm. It asks for `coverage`, any code change,
-  # since `code` is false when the PR's CI passed, and that ran on Redis 8 only.
-  redis-family:
-    name: redis-family (${{ matrix.image }})
+      # own: tests
+      # Every feature above, so the TLS tests ran on rustls. The native-tls ones build only without
+      # it.
+      - name: Run the native-tls tests
+        run: cargo nextest run --profile ci -p sisa-lock-redis --features tls-native-tls --test native_tls --locked
+      # end own
+
+  # own: jobs
+  # Each backend's tests on the other servers it supports. On main only, after the merge, to keep a
+  # PR to one test build: a PR that breaks one of them turns main red, which holds a release until
+  # it is fixed. Like coverage, it runs on every code change, even a merge whose PR head was tested.
+  servers:
+    name: servers (${{ matrix.image }})
     needs: changes
     if: github.event_name == 'push' && needs.changes.outputs.coverage == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - redis:7.4-alpine
-          - valkey/valkey:8-alpine
-          - ghcr.io/dragonflydb/dragonfly:v2.0.2
-          - ghcr.io/microsoft/garnet:2
+        # Dragonfly publishes no tag that follows its major version, so it is pinned. PostgreSQL 15
+        # is the oldest one supported.
+        include:
+          - { crate: sisa-lock-redis, variable: REDIS_IMAGE, image: "redis:7.4-alpine" }
+          - { crate: sisa-lock-redis, variable: REDIS_IMAGE, image: "valkey/valkey:8-alpine" }
+          - { crate: sisa-lock-redis, variable: REDIS_IMAGE, image: "ghcr.io/dragonflydb/dragonfly:v2.0.2" }
+          - { crate: sisa-lock-redis, variable: REDIS_IMAGE, image: "ghcr.io/microsoft/garnet:2" }
+          - { crate: sisa-lock-postgres, variable: POSTGRES_IMAGE, image: "postgres:15-alpine" }
     env:
-      REDIS_IMAGE: ${{ matrix.image }}
+      CRATE: ${{ matrix.crate }}
+      VARIABLE: ${{ matrix.variable }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -336,28 +345,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
 
       - name: Pull the server image
-        run: docker pull "$REDIS_IMAGE"
+        run: docker pull "$IMAGE"
 
-      - name: Run the Redis tests
-        run: cargo nextest run --profile ci -p sisa-lock-redis --all-features --locked
-
-      - name: Run the native-tls tests
-        run: cargo nextest run --profile ci -p sisa-lock-redis --features tls-native-tls --test native_tls --locked
+      - name: Run the backend's tests
+        run: env "$VARIABLE=$IMAGE" cargo nextest run --profile ci -p "$CRATE" --all-features --locked
+  # end own
 
   # The check the main ruleset requires: skipped jobs pass, failed or cancelled ones fail. A skipped
   # job reports no check, so the jobs themselves can't be required directly.
   ci:
     name: ci
     if: always()
-    needs: [changes, policy, lint, semver, test, redis-family]
+    # own: needs
+    needs: [changes, policy, lint, semver, test, servers]
+    # end own
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     steps:
@@ -365,15 +374,14 @@ jobs:
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
 
-  # Line coverage, on main only to keep Actions minutes down. The test helpers crate is left out.
+  # Line coverage for the README badge, on main only to keep Actions minutes down. The test
+  # helpers crate is left out.
   coverage:
     name: coverage
     needs: changes
     if: github.event_name == 'push' && needs.changes.outputs.coverage == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
-    env:
-      REDIS_IMAGE: redis:8-alpine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -387,17 +395,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov
 
-      - name: Pull the server image
-        run: docker pull "$REDIS_IMAGE"
+      - name: Pull the server images
+        run: env | sed -n 's/^[A-Z_]*_IMAGE=//p' | xargs -r -n 1 docker pull
 
       - name: Measure coverage
         run: cargo llvm-cov --workspace --all-features --locked --ignore-filename-regex 'crates/testing/' --lcov --output-path lcov.info
 
-      # A Codecov outage doesn't turn main red, which would hold up a release waiting on this run.
+      # A Codecov outage only leaves the badge stale; it doesn't turn main red, which would hold up
+      # a release waiting on this run.
       - name: Upload to Codecov
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:

@@ -2,25 +2,27 @@
 # - opens the release PR with release-plz (see release-plz.toml) when the maintainer runs this
 #   workflow by hand. The PR bumps the versions, checks the public API for breaking changes with
 #   cargo-semver-checks, and adds the changelog section. The run's `version` input sets the version
-#   by hand, such as `0.1.0-rc.1` for a first rc or `0.1.0` for the final. Run it again to bring the
+#   by hand, such as `0.4.0-rc.1` for a first rc or `0.4.0` for the final. Run it again to bring the
 #   PR up to date with main; nothing else touches it;
 # - when a push to main changes the version or the changelog, as merging that PR does, and its
 #   version has no `v<version>` tag yet: tags the commit, creates the GitHub release from the
-#   changelog as a draft, waits for CI to pass on that commit and for
-#   the maintainer to approve the `release` environment, publishes the crates to crates.io, checks
-#   that crates.io serves the `.crate` files the tag packages to and attaches them with a signed
-#   provenance attestation to the draft, and then publishes the release. A version with no section
-#   in the changelog isn't released, so a change to Cargo.toml before the first release PR, such
-#   as a dependency bump, tags nothing.
+#   changelog as a draft, waits for CI to pass on that commit and for the maintainer to approve
+#   the `release` environment, publishes the crates to crates.io, checks that crates.io serves the
+#   `.crate` files the tag packages to and attaches them with a signed provenance attestation to
+#   the draft, and then publishes the release. A version with no section in the changelog isn't
+#   released, so a change to Cargo.toml before the first release PR, such as a dependency bump,
+#   tags nothing.
 #
-# crates.io is the one step nobody can undo, so it comes last, after CI passed on the tagged commit
-# and the maintainer approved. Releases are immutable once published, so the release stays a
-# draft until every crate is out. If crates.io rejects a crate, the tag stays: ship the fix as the
-# next version, or have an admin delete the tag and the draft.
+# crates.io is the one step nobody can undo, so it comes last, after the maintainer has read the
+# draft. Releases are immutable once published, so the release stays a draft until every crate is
+# out. If crates.io rejects a crate, the tag stays: ship the fix as the next version, or have an
+# admin delete the tag and the draft.
 #
 # Publishing uses the `CARGO_REGISTRY_TOKEN` secret while it is set, and crates.io trusted
 # publishing from the `release` environment once it is deleted. A crate's very first publish
 # needs the token.
+#
+# The same file in every sisaio crate repository, except for what stands between `own` comments.
 name: Release
 
 on:
@@ -32,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version, such as 0.1.0-rc.1 or 0.1.0. Empty lets release-plz pick it.
+        description: The version, such as 0.4.0-rc.1 or 0.4.0. Empty lets release-plz pick it.
         type: string
         required: false
 
@@ -94,7 +96,7 @@ jobs:
               found && /^## \[/ { exit }
               found { print }
             ' CHANGELOG.md > notes.md
-            # A version such as 0.1.0-rc.1 is a pre-release, which GitHub never marks as the latest.
+            # A version such as 0.4.0-rc.1 is a pre-release, which GitHub never marks as the latest.
             prerelease=()
             if [[ ${version%%+*} == *-* ]]; then
               prerelease=(--prerelease)
@@ -131,19 +133,19 @@ jobs:
             sleep 30
           done
 
-  # Waits for the maintainer to approve the `release` environment, after reading the draft. Each crate
-  # whose version crates.io already has is skipped, so a re-run finishes a half-done publish.
+  # Waits for the maintainer to approve the `release` environment, after reading the draft. Each
+  # crate whose version crates.io already has is skipped, so a re-run finishes a half-done publish.
   #
   # crates.io limits how fast one account publishes: 5 crates it has never seen, then one more
   # every 10 minutes, and 30 new versions of crates it has, then one more a minute. Past the limit
   # it answers 429 with the time to try again, so the step waits until then and publishes again,
-  # for up to an hour of waiting in all. The first release has 3 new crates, under the limit. Those publish with the `CARGO_REGISTRY_TOKEN` secret, which
+  # for up to an hour of waiting in all. A first release of more than 5 crates takes 10 minutes
+  # more for each crate past the fifth. Those publish with the `CARGO_REGISTRY_TOKEN` secret, which
   # doesn't expire while the step waits; a trusted-publishing token lasts 30 minutes, and only
   # publishes new versions, whose limit clears in a minute.
   publish:
     name: publish
     needs: [tag, ci]
-    if: needs.tag.outputs.tag && needs.ci.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     environment: release
@@ -166,7 +168,8 @@ jobs:
         if: env.HAS_REGISTRY_TOKEN != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
-      # In dependency order. cargo waits for each crate to show in the index before the next.
+      # Each crate after the ones it depends on. cargo waits for each one to show in the index
+      # before the next.
       - name: Publish the crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
@@ -185,7 +188,8 @@ jobs:
               "https://crates.io/api/v1/crates/$1/$version"
           }
 
-          for crate in sisa-lock-core sisa-lock-redis sisa-lock-postgres sisa-lock; do
+          crates=$(.github/scripts/published-crates.sh)
+          for crate in $crates; do
             while true; do
               if published "$crate"; then
                 echo "$crate $version is on crates.io already"
@@ -247,7 +251,8 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p "$OUT"
-          for crate in sisa-lock-core sisa-lock-redis sisa-lock-postgres sisa-lock; do
+          crates=$(.github/scripts/published-crates.sh)
+          for crate in $crates; do
             cargo package -p "$crate" --locked --no-verify
             curl -sSfL -A "sisa-lock-rs release (github.com/$GITHUB_REPOSITORY)" \
               -o "$OUT/$crate-$version.crate" "https://static.crates.io/crates/$crate/$crate-$version.crate"
