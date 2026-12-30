@@ -1,6 +1,6 @@
 # ADR-0002: Locks on a Redis-family server are for efficiency only
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-28
 - Deciders: Sang Au
 
@@ -20,7 +20,7 @@ fence.
 ## Consequences
 
 - The Redis provider stays simple: one key, one fence, one script per step.
-- Users who need correctness wait for PostgreSQL (0.3.0) or check fences against a resource that
+- Users who need correctness take the PostgreSQL locks, or check fences against a resource that
   has its own ordering.
 - `WAIT` before an acquire counts would narrow the window without closing it; it stays on the
   roadmap.

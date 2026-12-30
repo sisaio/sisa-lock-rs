@@ -1,6 +1,6 @@
 # ADR-0003: Redis-family backends ship first and are made to work well; PostgreSQL follows
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-28
 - Deciders: Sang Au
 
@@ -22,10 +22,12 @@ Releases go in this order:
 
 `core` is designed for both from the start, so PostgreSQL needs no breaking change there.
 
+The work went in this order, and all three were ready by the first release: 0.1.0 has them all.
+
 ## Consequences
 
 - Services get efficiency locks early, on infrastructure they already have.
-- Correctness locks wait for 0.3.0; until then the docs say so plainly.
+- Correctness locks came last.
 - The contract suite is built on Redis first, and PostgreSQL must pass the same one.
 
 ## Alternatives considered

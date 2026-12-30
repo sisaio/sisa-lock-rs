@@ -1,6 +1,6 @@
 # ADR-0001: Every guard carries a fencing token, strictly increasing per lock name
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-28
 - Deciders: Sang Au
 

@@ -1,6 +1,6 @@
 # ADR-0004: The Redis provider uses the connections of sisa-caching-redis
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-28
 - Deciders: Sang Au
 

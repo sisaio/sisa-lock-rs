@@ -1,6 +1,6 @@
 # ADR-0007 Dependencies for PostgreSQL and service helpers
 
-- Status is **Proposed**
+- Status: **Accepted**
 - Date is 2026-12-27
 
 ## Context

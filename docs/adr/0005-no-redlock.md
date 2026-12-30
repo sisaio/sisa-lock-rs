@@ -1,6 +1,6 @@
 # ADR-0005: No Redlock in the first releases
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-28
 - Deciders: Sang Au
 
