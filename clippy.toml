@@ -1,9 +1,13 @@
+# The same file in every sisaio crate repository, except for what stands between `own` comments.
+
+# own: disallowed
 # Leases run on Tokio's monotonic clock, so paused time in tests moves them, and a wall-clock
 # change never does. Any reader of the wall clock needs a justified `#[expect]`.
 disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "leases use tokio::time::Instant; the backend's own clock sets expiry" },
     { path = "std::time::Instant::now", reason = "use tokio::time::Instant, which paused test time moves" },
 ]
+# end own
 
 # Names are whole words: no single letter is allowed, not even clippy's default i, j, n, x, y, z
 # and w.
