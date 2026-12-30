@@ -19,7 +19,7 @@ on a direct connection before starting workers. With existing sqlx migrations, c
 SQL into that history. For an empty database, run `postgres::MIGRATOR.run(&pool).await?`.
 Use `PgLeaseLocks::new("billing", pool.clone())?` to reuse a pool, or set
 `provider = "postgres"` and pass a database URL to `connect`. For TLS, enable the appropriate
-sqlx 0.8 TLS feature in the service. A failover preserves fences only if the promoted replica
+sqlx 0.9 TLS feature in the service. A failover preserves fences only if the promoted replica
 has the committed sequence and data.
 
 ## Switching providers for an existing workload
@@ -98,7 +98,7 @@ Cluster, Sentinel or a connection the service already has, build the provider wi
 - Await `run_as_leader(&locks, "worker", &locks.options(), |fence, stop| async move { ... })`.
   Drop the election future to stop. Use the fence on every protected write. Check the cancellation
   token before starting work and keep tasks inside the future so cancellation can drop them.
-- With `health` and Rust 1.94, register `LockReadiness(Arc::new(locks))` through
+- With `health`, register `LockReadiness(Arc::new(locks))` through
   `HealthRegistry::builder().check("locks", check).tags([READY])`. A backend outage should drain
   lock-dependent traffic. Restarting healthy processes cannot restore the database, so leave
   this check off the liveness probe.

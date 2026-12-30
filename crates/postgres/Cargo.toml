@@ -19,7 +19,7 @@ workspace = true
 
 [dependencies]
 sisa-lock-core.workspace = true
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
 siphasher = "1"
 cron-parser = "0.13"
 jiff = { version = "1", default-features = false, features = ["std"] }

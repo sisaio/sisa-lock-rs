@@ -20,5 +20,6 @@ Don't re-propose an accepted decision without new evidence.
 | [0004](0004-redis-provider-on-sisa-caching-connections.md) | The Redis provider uses the connections of sisa-caching-redis | Accepted |
 | [0005](0005-no-redlock.md) | No Redlock in the first releases | Accepted |
 | [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Accepted |
-| [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Accepted |
+| [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Accepted; superseded in part by 0008 |
+| [0008](0008-sqlx-0-9-and-one-minimum-rust.md) | Build on sqlx 0.9, and on Rust 1.94 in every crate | Accepted |
 <!-- end own -->

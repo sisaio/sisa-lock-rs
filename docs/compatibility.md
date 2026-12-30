@@ -2,7 +2,7 @@
 
 ## Rust and runtime
 
-- Rust 1.89 or newer, edition 2024, and 1.94 with the `health` feature. CI builds on both.
+- Rust 1.94 or newer, edition 2024. CI builds on it.
 - The Tokio runtime. Each guard renews its lease on a Tokio task, and the Redis connections use
   redis-rs with Tokio.
 
@@ -92,9 +92,6 @@ With both on, redis-rs uses rustls.
 
 ## PostgreSQL and optional integrations
 
-The PostgreSQL provider targets versions 15 through 19 with sqlx 0.8. CI runs the provider
+The PostgreSQL provider targets versions 15 through 19 with sqlx 0.9. CI runs the provider
 contracts directly and through PgBouncer transaction pooling on 19 for PRs and 15 on main.
 A session lock needs a dedicated direct connection. Apply migrations outside PgBouncer.
-
-The optional `health` feature requires Rust 1.94 because of `sisa-healthz-core`.
-The rest of the workspace supports Rust 1.89.

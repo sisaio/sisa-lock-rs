@@ -19,7 +19,7 @@ locks.
 | `xact_lock(&mut tx, name)`, `try_xact_lock` | `pg_advisory_xact_lock`: released at commit or rollback, no lease, no fence |
 | `AdvisorySettings` | `pgbouncer`: whether PgBouncer pools transactions in between, `false` by default. Set it to `true` when it does: session locks are refused then. `try_session_lock(&mut conn, name)` takes `pg_try_advisory_lock` on a direct connection, and each call that returned `true` needs one `session_unlock` |
 | `advisory_id(name)` | The advisory lock's number for a name |
-| `sqlx` | The crate it is built on, 0.8, re-exported |
+| `sqlx` | The crate it is built on, 0.9, re-exported |
 
 ## Behaviour
 
@@ -51,7 +51,7 @@ Those of [core](core.md), and:
 - Advisory locks have no fence and protect only writes in the same transaction or session.
 - A session lock needs a connection of its own. Close it when the call was cancelled or its error
   leaves the outcome open.
-- The pool is sqlx 0.8's: a service on another sqlx minor opens a second pool for its locks.
+- The pool is sqlx 0.9's: a service on another sqlx minor opens a second pool for its locks.
 
 ## Errors
 
