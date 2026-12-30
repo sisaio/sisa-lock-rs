@@ -35,6 +35,8 @@ pub(crate) struct Switches {
     pub(crate) renew_hangs: AtomicBool,
     /// Renewals panic, which ends the guard's task.
     pub(crate) renew_panics: AtomicBool,
+    /// Acquires fail with an error.
+    pub(crate) acquire_fails: AtomicBool,
     /// An answer delayed by a whole TTL.
     pub(crate) acquire_late: AtomicBool,
     /// Acquires take the lock but never answer, as when the reply is lost.
@@ -110,6 +112,10 @@ impl LockBackend for MemoryBackend {
         owner: &Owner,
         ttl: Duration,
     ) -> Result<Option<u64>, LockError> {
+        if self.switches.acquire_fails.load(Ordering::Relaxed) {
+            return Err(LockError::backend("connection refused"));
+        }
+
         let taken = self.take(name, owner, ttl);
 
         if self.switches.acquire_hangs.load(Ordering::Relaxed) {

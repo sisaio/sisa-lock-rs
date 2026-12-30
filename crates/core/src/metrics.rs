@@ -106,10 +106,14 @@ impl Metrics {
                 KeyValue::new("provider", provider),
                 KeyValue::new("namespace", namespace.to_owned()),
             ],
-            handovers: meter.u64_counter("sisa.lock.leader.handovers").build(),
+            handovers: meter
+                .u64_counter("sisa.lock.leader.handovers")
+                .with_description("Terms as the leader that ended")
+                .build(),
             leadership: meter
                 .f64_histogram("sisa.lock.leader.duration")
                 .with_unit("s")
+                .with_description("How long each term as the leader lasted")
                 .build(),
             acquired: meter
                 .u64_counter("sisa.lock.acquired")
@@ -383,12 +387,38 @@ mod tests {
             })
             .await
         });
+
         let first = events.recv().await.unwrap();
         assert!(events.recv().await.unwrap() > first);
-        assert!(written.text().contains("leader task ignored cancellation"));
+        assert!(
+            written
+                .text()
+                .contains("the leader's task ignored its cancellation")
+        );
         assert_eq!(recorded.value("sisa.lock.leader.handovers", &[]), 1);
         assert_eq!(recorded.value("sisa.lock.leader.duration", &[]), 1);
         leader.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_election_warns_once_while_the_backend_is_down() {
+        let written = Written::install();
+        let recorded = Recorded::new();
+        let (locks, backend) = recorded.locks();
+        backend
+            .switches
+            .acquire_fails
+            .store(true, Ordering::Relaxed);
+
+        let options = options();
+        let election = crate::run_as_leader(&locks, "outage", &options, async |_, _| {});
+        let ended = tokio::time::timeout(Duration::from_secs(10), election).await;
+        assert!(ended.is_err(), "it keeps trying");
+
+        let tries = recorded.value("sisa.lock.errors", &[KeyValue::new("operation", "acquire")]);
+        assert!(tries > 10, "only {tries} tries");
+        let warnings = written.text().matches("the leader election failed").count();
+        assert_eq!(warnings, 1);
     }
 
     /// Everything the global subscriber writes, spans and their fields included, from every test

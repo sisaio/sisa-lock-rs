@@ -1,6 +1,17 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(feature = "cache")]
+mod cache;
+#[cfg(feature = "health")]
+mod readiness;
+
+#[cfg(feature = "cache")]
+pub use cache::LockedCache;
+#[cfg(feature = "health")]
+pub use readiness::LockReadiness;
+#[cfg(feature = "health")]
+pub use sisa_healthz_core as health;
 pub use sisa_lock_core::{
     AcquireSettings, CancellationToken, LockError, LockFuture, LockGuard, LockName, LockOptions,
     LockProvider, LockSettings, MAX_DURATION, MAX_NAME_LEN, ProviderKind,
@@ -38,9 +49,9 @@ pub async fn connect(
             let pool = postgres::sqlx::PgPool::connect(url)
                 .await
                 .map_err(LockError::backend)?;
-            Ok(Box::new(
-                PgLeaseLocks::new(namespace, pool)?.with_settings(settings.clone())?,
-            ))
+            let locks = PgLeaseLocks::new(namespace, pool)?.with_settings(settings.clone())?;
+
+            Ok(Box::new(locks))
         }
         #[cfg(not(feature = "postgres"))]
         Some(ProviderKind::Postgres) => Err(LockError::InvalidSettings {
@@ -174,25 +185,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(feature = "health")]
-pub use sisa_healthz_core as health;
-/// Backend connectivity check. Register with the READY tag only.
-#[cfg(feature = "health")]
-#[derive(Debug)]
-pub struct LockReadiness(pub std::sync::Arc<dyn LockProvider>);
-
-#[cfg(feature = "health")]
-impl health::HealthCheck for LockReadiness {
-    async fn check(&self, context: &health::CheckContext) -> health::HealthResult {
-        match tokio::time::timeout(context.timeout(), self.0.ping()).await {
-            Ok(Ok(())) => health::HealthResult::healthy(),
-            _ => health::HealthResult::unhealthy("lock backend unavailable"),
-        }
-    }
-}
-
-#[cfg(feature = "cache")]
-mod cache;
-#[cfg(feature = "cache")]
-pub use cache::LockedCache;
