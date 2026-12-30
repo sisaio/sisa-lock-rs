@@ -2,7 +2,7 @@
 
 ## Rust and runtime
 
-- Rust 1.89 or newer, edition 2024. CI builds on 1.89.
+- Rust 1.89 or newer, edition 2024, and 1.94 with the `health` feature. CI builds on both.
 - The Tokio runtime. Each guard renews its lease on a Tokio task, and the Redis connections use
   redis-rs with Tokio.
 

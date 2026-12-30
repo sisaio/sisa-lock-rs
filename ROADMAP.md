@@ -1,17 +1,13 @@
 # Roadmap
 
-The issues and their milestones show the work in progress. Each milestone is a release, and the
-milestones on GitHub come from [.github/milestones.yml](.github/milestones.yml).
+What shipped is in the [changelog](CHANGELOG.md). The issues and their milestones show the work in
+progress. Each milestone is a release, and the milestones on GitHub come from
+[.github/milestones.yml](.github/milestones.yml).
 
 | Milestone | Status | Goal |
 | --- | --- | --- |
-| 0.1.0 | Next | First release on crates.io: locks on a Redis-family server (Redis, Valkey, Dragonfly, Garnet), with leases, renewal, loss detection and fencing tokens |
-| 0.2.0 | Planned | Built on the Redis-family locks: leader election, loading a cold cache key once, and a readiness check |
-| 0.3.0 | Planned | Locks on PostgreSQL: the lease table, advisory-lock helpers and the cleanup of expired leases, with the 0.2.0 helpers running on them too |
-
-Redis-family backends come first, and are made to work well, helpers included, before anything
-else: they serve the high-frequency efficiency locks, and they reuse the connections sisa-caching
-already opens. PostgreSQL rolls out after, for locks that correctness depends on.
+| 0.1.0 | Released | Locks on a Redis-family server (Redis, Valkey, Dragonfly, Garnet) and in PostgreSQL, with leases, renewal, loss detection and fencing tokens; leader election, shared cache fills and a readiness check |
+| 0.2.0 | Next | Picked from the list below, as users ask for it |
 
 ## Later
 

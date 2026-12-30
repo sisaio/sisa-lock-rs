@@ -9,9 +9,9 @@ one only when nothing simpler covers it:
 | --- | --- |
 | A row written once, or a value that only goes up | A unique constraint, or a conditional write (`UPDATE ... WHERE version = $1`) |
 | Each job done once, by whoever is free | A queue with acknowledgements |
-| A cache refilled once when a key goes cold | sisa-caching's `get_or_set`, which already single-flights per key |
-| One instance doing a recurring job | A lock, or leader election (0.2.0) |
-| A critical section around writes to one database | A transaction, or that database's own lock (PostgreSQL advisory locks, 0.3.0) |
+| A cache refilled once when a key goes cold | sisa-caching's `get_or_set`, which already single-flights per key in one process; `LockedCache` does across instances, for a few expensive keys |
+| One instance doing a recurring job | A lock, or leader election (`run_as_leader`) |
+| A critical section around writes to one database | A transaction, or that database's own lock (`postgres::xact_lock`) |
 
 ### Efficiency or correctness
 
@@ -28,21 +28,21 @@ believe they hold the lock.
 
 ## Crates
 
-```text
-sisa-lock            the crate a service adds: re-exports, features, `connect` from settings
-├── sisa-lock-core   names, options, settings, guards and their renewal, `LockProvider`, metrics
-├── sisa-lock-redis  the scripts on a Redis-family server, on sisa-caching-redis's connections
-└── sisa-lock-postgres  (0.3.0) leases in a table, and advisory-lock helpers
-sisa-lock-testing    servers in Docker and the contract suite every provider runs; not published
+```mermaid
+flowchart TD
+    facade[sisa-lock] --> redis[sisa-lock-redis]
+    facade --> postgres[sisa-lock-postgres]
+    redis --> core[sisa-lock-core]
+    postgres --> core
 ```
 
-| Crate | Spec |
-| --- | --- |
-| `sisa-lock` | [facade](specs/facade.md) |
-| `sisa-lock-core` | [core](specs/core.md) |
-| `sisa-lock-redis` | [redis](specs/redis.md) |
-| `sisa-lock-postgres` | [postgres](specs/postgres.md), planned |
-| `sisa-lock-testing` | [testing](specs/testing.md) |
+| Crate | What it holds | Spec |
+| --- | --- | --- |
+| `sisa-lock` | What a service adds: re-exports, features, `connect` from settings | [facade](specs/facade.md) |
+| `sisa-lock-core` | Names, options, settings, guards and their renewal, `LockProvider`, metrics | [core](specs/core.md) |
+| `sisa-lock-redis` | The scripts on a Redis-family server, on sisa-caching-redis's connections | [redis](specs/redis.md) |
+| `sisa-lock-postgres` | Leases in a table, their cleanup, and advisory locks | [postgres](specs/postgres.md) |
+| `sisa-lock-testing` | Servers in Docker and the contract suite every provider runs; not published | [testing](specs/testing.md) |
 
 `sisa-lock-core` holds everything that doesn't depend on the backend: a backend implements three
 owner-checked calls (acquire, renew, release) and `Locks` does the rest. So waiting, renewal, loss
@@ -73,6 +73,10 @@ What no provider promises:
 
 - **That a holder still holds the lock while it works.** Only the fence, checked by the
   resource, makes a late write harmless.
+- **A cheap lock.** A held lock costs a Tokio task and a renewal every third of its TTL: 1,000 locks
+  of 30 seconds are about 100 renewals a second. On PostgreSQL each one is a transaction on the
+  service's pool, so leave connections free for them. A leader election or a cache fill that waits
+  polls too.
 - **Fairness.** Waiters retry every `acquire.poll_ms` (200 ms), give or take half at random;
   none is first in line.
 - **Clock safety beyond the margin.** Leases run on the backend's clock and the guard's timers on
@@ -94,7 +98,7 @@ What no provider promises:
 | The server evicts the lock key under memory pressure | A second acquire succeeds; when the fence key went too, its fence starts again at 1 | The renewal is refused, and `lost()` completes; until then both hold it | Run the locks on a server with `maxmemory-policy noeviction` |
 | `release` fails on a backend error | The lease stays until its TTL | `release` returns `LockError::Backend`; a dropped guard logs a warning | Nothing; the lease runs out |
 
-## Rules reviews check
+## Rules that hold the design together
 
 - Every acquire goes through `Locks`: a backend implements only the three owner-checked calls in
   one atomic step each, and never retries a call that may have run. A connection may send one

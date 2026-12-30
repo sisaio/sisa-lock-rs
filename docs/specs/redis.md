@@ -1,6 +1,6 @@
 # Crate: sisa-lock-redis
 
-Status: **Accepted** · Published: yes · Label: `area:redis` · Commit scope: `redis`
+Status: **Implemented** in 0.1.0 · Published: yes · Label: `area:redis` · Commit scope: `redis`
 
 ## Purpose
 
@@ -22,11 +22,11 @@ locks are for efficiency ([ADR-0002](../adr/0002-redis-locks-are-for-efficiency.
 
 ## Behaviour
 
-Readiness sends a plain Redis `PING` with a caller-owned timeout.
+`ping` sends a plain Redis `PING`; the caller sets its timeout.
 
-Each acquire, renew or release is one Lua script through redis-rs's `Script`, which sends `EVALSHA` and loads the
-script again on a server that doesn't have it cached, such as a new primary after a failover. The
-scripts and keys are in [Formats](../formats.md#redis). On a cluster each script goes to the
+Each acquire, renew or release is one Lua script through redis-rs's `Script`, which sends `EVALSHA`
+and loads the script again on a server that doesn't have it cached, such as a new primary after a
+failover. The scripts and keys are in [Formats](../formats.md#redis). On a cluster each script goes to the
 primary that owns the lock's slot. A connection error is a `Backend` error; the scripts are never
 sent twice by this crate. redis-rs's cluster connection does send one again when its reply is lost,
 up to 16 times by default. The acquire script gives the lock to the same owner again, with a higher
