@@ -14,11 +14,11 @@ Don't re-propose an accepted decision without new evidence.
 <!-- own: records -->
 | # | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-every-guard-carries-a-fencing-token.md) | Every guard carries a fencing token, strictly increasing per lock name | Proposed |
-| [0002](0002-redis-locks-are-for-efficiency.md) | Locks on a Redis-family server are for efficiency only | Proposed |
-| [0003](0003-redis-family-first.md) | Redis-family backends ship first and are made to work well; PostgreSQL follows | Proposed |
-| [0004](0004-redis-provider-on-sisa-caching-connections.md) | The Redis provider uses the connections of sisa-caching-redis | Proposed |
-| [0005](0005-no-redlock.md) | No Redlock in the first releases | Proposed |
-| [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Proposed |
-| [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Proposed |
+| [0001](0001-every-guard-carries-a-fencing-token.md) | Every guard carries a fencing token, strictly increasing per lock name | Accepted |
+| [0002](0002-redis-locks-are-for-efficiency.md) | Locks on a Redis-family server are for efficiency only | Accepted |
+| [0003](0003-redis-family-first.md) | Redis-family backends ship first and are made to work well; PostgreSQL follows | Accepted |
+| [0004](0004-redis-provider-on-sisa-caching-connections.md) | The Redis provider uses the connections of sisa-caching-redis | Accepted |
+| [0005](0005-no-redlock.md) | No Redlock in the first releases | Accepted |
+| [0006](0006-locked-cache.md) | Offer shared cache fills through the lock facade | Accepted |
+| [0007](0007-provider-dependencies.md) | Isolate PostgreSQL and service integration dependencies | Accepted |
 <!-- end own -->

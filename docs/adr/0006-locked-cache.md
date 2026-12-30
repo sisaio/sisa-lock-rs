@@ -1,6 +1,6 @@
 # ADR-0006 Shared cache fills in the lock facade
 
-- Status is **Proposed**
+- Status: **Accepted**
 - Date is 2026-12-27
 
 ## Context
