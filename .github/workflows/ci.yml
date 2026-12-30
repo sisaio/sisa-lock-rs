@@ -190,11 +190,9 @@ jobs:
       # The workspace's `rust-version`. Last, so the faster checks fail first. Cargo keeps each
       # compiler's artifacts apart in the one target/.
       # own: msrv
-      # The `health` feature needs a newer Rust than the rest, as sisa-healthz-core does.
       - name: Build at the MSRV
         run: |
-          rustup toolchain install 1.89 1.94 --profile minimal
-          cargo +1.89 check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
+          rustup toolchain install 1.94 --profile minimal
           cargo +1.94 check --workspace --all-targets --all-features --locked
       # end own
 

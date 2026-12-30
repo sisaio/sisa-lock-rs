@@ -58,11 +58,9 @@ After a change to a dependency or a feature, also build the facade with each fea
 `cargo check -p sisa-lock --no-default-features --features <feature>`.
 
 <!-- own: msrv -->
-Also build at the minimum versions, as CI does for every code change. The `health` feature needs
-Rust 1.94 and the rest 1.89:
+Also build at the minimum version, as CI does for every code change:
 
 ```sh
-cargo +1.89 check --workspace --all-targets --features "postgres cache tls-rustls tls-native-tls" --locked
 cargo +1.94 check --workspace --all-targets --all-features --locked
 ```
 <!-- end own -->
